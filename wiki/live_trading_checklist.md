@@ -107,6 +107,17 @@ wins ~34 % of the time on honest data. See
 
 ---
 
+### C2b. Aug → Nov 2026 price gap (EOD sync paused 2026-08-05)
+- [x] **2026-12-12**: One manual EOD sync brought `price_history` (15 holdings), `sector_indices` and `delivery_data` back to 2026-12-11 — but only the last ~30 days. Force Sync fetches 1 month per holding, and `quant_engine/routers/data_sync.py` jumps to `today − MAX_GAP_DAYS` when the gap is longer, so the older days are skipped for good.
+- [~] **2026-12-12**: `scripts/backfill-price-gaps.mjs` — fills a date window writing **only missing dates** (`INSERT OR IGNORE`, never DELETE/REPLACE). Dry run by default with a per-symbol row count; `--apply` refuses above `--max-writes` (default 50,000); `--with-peers` adds the sector-rotation peers SICILIAN reads (same selection as `sicilian/engine.py`). Pure helpers in `src/services/priceGapPlan.js`, tests in `tests/priceGapPlan.test.mjs`. Not yet run.
+- [ ] Fill `sector_indices` (NIFTY 50 benchmark for SICILIAN) for 2026-08-05 → 2026-11-11 with `python -m quant_engine.data.backfill_sector_indices --from … --to …` (~11k rows).
+- [ ] Fix the `MAX_GAP_DAYS` cap to walk forward from `MAX(date)+1` instead of skipping to `today − 30`.
+
+**Why it matters**: SICILIAN's SMA50, RSI, MACD, relative strength and sector rotation all read across the hole; peers not in the portfolio stopped at ~2026-08-04, so sector rotation uses August returns. Estimated fill ≈ 38k row writes, under 0.5% of the 10M/month free-tier quota.
+**Files**: `scripts/backfill-price-gaps.mjs`, `src/services/priceGapPlan.js`, `quant_engine/routers/data_sync.py`
+
+---
+
 ### C3. No Position-Level Risk Management
 - [x] **2026-04-11**: Centralized risk limits in `src/config/riskLimits.js` (stop-loss, circuit breaker, sector cap, position cap, ADV cap)
 - [x] **2026-04-11**: Hybrid stop-loss (volatility + chandelier trailing) in `src/risk/stopLoss.js` — López de Prado AFML Ch.3 vol-scaled initial + trend-following chandelier
