@@ -54,6 +54,8 @@ Expected profit = σ²_μ + σ²_b · Cov(f_t, f_{t-1}) + Cov_i(e_{it}, e_{it-1}
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 - **`quant_engine/factors/momentum.py`**: Directly implements J=12, K=1 momentum (past 12-month return, skipping recent month). The 1-week skip maps to skipping the most recent month in monthly data.
 - **`quant_engine/strategies/sicilian_strategy.py`**: Momentum weight = 25% in composite score.
 - **Key insight from this paper**: Momentum reverses after 12 months → our strategy uses short holding periods, which is correct. Long-term mean reversion is handled by the separate mean_reversion factor.

@@ -66,6 +66,8 @@ Momentum crashes are real (2009 rebound was brutal). But:
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 - **`quant_engine/strategies/sicilian_strategy.py`**: Momentum at 25% weight — long-side only (we're long-only). Long side ≈ short side means we capture ~50% of momentum alpha, which is consistent.
 - **Key validation**: This paper confirms momentum works in **large caps** and **non-January months**. Our NSE universe is large/mid-cap → applicable.
 - **Gap — no value factor**: The combined value+momentum portfolio (SR 1.4) is far superior. A value factor (P/B, P/E, or EV/EBITDA) is a high-priority addition.

@@ -49,6 +49,8 @@ another conditioning variable, not a z/confirm threshold sweep.
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 - Study: `quant_engine/research/delivery_spike.py` (`--pit` flag; PIT is
   the canonical run, results in `data/delivery_spike.json`)
 - Data: `quant_engine/data/backfill_delivery.py` (parallel-fetch +

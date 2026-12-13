@@ -1,5 +1,7 @@
 # Claude Final Gate — LLM Execution Strategist
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 **Linear**: [SIC-31 — Angel One Buy/Sell Integration Automation](https://linear.app/sicilian/issue/SIC-31)
 **Shipped**: 2026-04-21
 

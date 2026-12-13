@@ -1,5 +1,7 @@
 # Mean Reversion
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 ## The Concept
 
 Assets that have deviated significantly from their mean (price, value, or factor score) tend to revert. Opposite of momentum. Short lookbacks (1–5 days) → mean-reverting; long lookbacks (12+ months) → momentum.

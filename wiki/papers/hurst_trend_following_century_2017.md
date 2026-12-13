@@ -80,6 +80,8 @@ Correlation between the two: ~0.5 — related but distinct.
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 - **`quant_engine/strategies/sicilian_strategy.py`**: Implements trend-following logic (the strategy name "Sicilian" emphasizes trend). The composite score with momentum at 25% is a cross-sectional approach, not pure time-series.
 - **`quant_engine/factors/momentum.py`**: Uses 12-month lookback (1 of the 3 signals here). Missing: 1-month and 3-month signals.
 - **Volatility scaling (2026-04-21)**: Now applied at the Claude final gate — the prompt explicitly asks for inverse-vol sizing using 20-day realized vol. See [claude_final_gate.md](../concepts/claude_final_gate.md). Still **not** applied inside the backtest engine, so backtest vs live sizing diverges.

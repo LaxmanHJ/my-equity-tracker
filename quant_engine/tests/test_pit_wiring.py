@@ -2,8 +2,8 @@
 Assertion tests for the PIT row filter wiring (P2-c follow-up).
 
 The ``apply_pit_row_filter`` helper is the single seam where survivorship
-correction is applied per-symbol per-date in the ML pipeline. If it's
-wrong, the entire post-PIT diagnostic is wrong. These tests cover:
+correction is applied per-symbol per-date. (The ML pipeline it was built
+for was retired on 2026-12-14; the filter stays for data and research use.) These tests cover:
 
   • bit-identical behaviour when ``registry=None`` (legacy preservation)
   • a symbol delisted in 2020 has pre-2020 rows kept and post-2020 rows dropped
@@ -142,38 +142,6 @@ def test_apply_pit_row_filter_preserves_column_dtype_and_index_identity():
     assert list(out.columns) == list(features.columns), "column order unchanged"
 
 
-# ── Integration: build_dataset_with_horizons and build_training_dataset accept the param ─
-def test_build_dataset_with_horizons_signature_has_pit_params():
-    """The dataset builder must accept pit_universe / pit_index_name with
-    sensible defaults so all callers keep working without modification."""
-    import inspect
-    from quant_engine.ml.diagnostic import build_dataset_with_horizons
-    sig = inspect.signature(build_dataset_with_horizons)
-    assert "pit_universe" in sig.parameters
-    assert "pit_index_name" in sig.parameters
-    assert sig.parameters["pit_universe"].default is None, \
-        "PIT must be off by default — legacy behaviour preserved"
-
-
-def test_build_training_dataset_signature_has_pit_params():
-    import inspect
-    from quant_engine.ml.trainer import build_training_dataset
-    sig = inspect.signature(build_training_dataset)
-    assert "pit_universe" in sig.parameters
-    assert "pit_index_name" in sig.parameters
-    assert sig.parameters["pit_universe"].default is None
-
-
-def test_run_diagnostic_signature_has_pit_params():
-    import inspect
-    from quant_engine.ml.diagnostic import run_diagnostic
-    sig = inspect.signature(run_diagnostic)
-    assert "pit_universe" in sig.parameters
-    assert sig.parameters["pit_universe"].default is None, \
-        "run_diagnostic must default to PIT-off"
-
-
-# ── load_all_symbols PIT mode ───────────────────────────────────────────────
 def test_load_all_symbols_signature_accepts_as_of():
     """The live-trading screen path: load_all_symbols(as_of=date) must
     restrict to PIT members rather than returning the historical superset."""

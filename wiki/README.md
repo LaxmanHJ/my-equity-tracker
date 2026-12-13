@@ -21,6 +21,7 @@ LLM-maintained knowledge base (Karpathy wiki pattern). Every paper, concept, and
 
 | File | Topic |
 |------|-------|
+| [retired_engine_2026_12.md](concepts/retired_engine_2026_12.md) | **Retired engine (2026-12-14)** — what was removed (ML, scoring, Sicilian, strategies, backtester, research scripts, sentiment, signal queue), why (no PIT edge, below-baseline RF, three inconsistent engines, costs at ₹1L), what stayed, and how to restore from `c14964b` |
 | [factor_scoring.md](concepts/factor_scoring.md) | Multi-factor scoring engine — weights, normalization, thresholds |
 | [momentum.md](concepts/momentum.md) | Cross-sectional vs. time-series momentum |
 | [mean_reversion.md](concepts/mean_reversion.md) | Mean reversion — evidence, signals, regime dependency |

@@ -9,7 +9,6 @@ import {
   saveFundamentalsSync,
   savePeers,
   saveFinancials,
-  saveNews,
   saveAnalystRatings,
   saveShareholding,
   getFundamentals,
@@ -228,16 +227,6 @@ export function extractFundamentals(apiData, symbol) {
 // Extractors for New Data Points
 // ═══════════════════════════════════════════════════════
 
-export function extractNews(apiData) {
-  return (apiData.recentNews || []).map(n => ({
-    headline: n.headline,
-    news_date: n.date,
-    url: n.url,
-    source: n.source || null,
-    thumbnail_url: n.thumbnailImage || n.listimage || null
-  }));
-}
-
 export function extractAnalystRatings(apiData) {
   const av = apiData.analystView || [];
   const rb = apiData.recosBar || {};
@@ -310,7 +299,6 @@ export async function syncStockFundamentals(symbol) {
     const { fundamentals, peers, financials } = extractFundamentals(apiData, symbol);
     
     // New extractors
-    const news = extractNews(apiData);
     const analystRatings = extractAnalystRatings(apiData);
     const shareholding = extractShareholding(apiData);
 
@@ -319,13 +307,12 @@ export async function syncStockFundamentals(symbol) {
     await saveFinancials(symbol, financials);
 
     // Save new data
-    if (news.length > 0) await saveNews(symbol, news);
     await saveAnalystRatings(symbol, analystRatings);
     if (shareholding.length > 0) await saveShareholding(symbol, shareholding);
 
     await saveFundamentalsSync(symbol, 'success', null);
 
-    console.log(`[Fundamentals] ✅ ${symbol}: PE=${fundamentals.pe_ratio}, MktCap=${fundamentals.market_cap}, News=${news.length}, Analysts=${analystRatings.total_analysts}`);
+    console.log(`[Fundamentals] ✅ ${symbol}: PE=${fundamentals.pe_ratio}, MktCap=${fundamentals.market_cap}, Analysts=${analystRatings.total_analysts}`);
     return { symbol, status: 'success', data: fundamentals };
   } catch (error) {
     console.error(`[Fundamentals] ❌ ${symbol}: ${error.message}`);

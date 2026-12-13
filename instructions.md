@@ -1,5 +1,7 @@
 # Project Vision: Personal Quant Fund
 
+> **2026-12-14:** this is the original project brief. The long/short signal engine, backtester and trading path it describes were built, tested, and retired — no edge survived point-in-time data and costs. See `wiki/concepts/retired_engine_2026_12.md`.
+
 > A small-scale quantitative trading system for 15–20 Indian NSE stocks.
 > The goal is to generate systematic **Long / Short / Hold** signals using multi-factor models, backtest strategies against historical data, and manage real portfolio risk — the same playbook hedge funds use, adapted for a personal scale.
 

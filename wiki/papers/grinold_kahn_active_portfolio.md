@@ -59,6 +59,8 @@ Given alpha vector α and covariance matrix Σ:
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 ### Partially Implemented
 
 - **IC tracking (2026-04-17)**: Pooled walk-forward IC is computed at `quant_engine/ml/diagnostic.py` and surfaced via `GET /api/quant/signal-quality/series`. Headline: **linear composite IC +0.040 at 20d, RF ML IC ≈ 0 on daily data**. See `wiki/concepts/ml_pipeline.md` for the full diagnostic context.

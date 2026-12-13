@@ -75,6 +75,8 @@ execution), not a self-managed book. Thread closed — no variants, no
 threshold shopping.
 
 ## Project Usage
+
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
 - `quant_engine/factors/momentum.py` — 1/3/6-month weighted factor score (legacy composite)
 - `quant_engine/research/monthly_momentum.py` — Study A (12-1 monthly, PIT, pre-registered)
 - `src/services/fundService.js` — reads the study verdict as the sleeve-2 gate on the Fund page

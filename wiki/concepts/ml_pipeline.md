@@ -1,5 +1,7 @@
 # ML Pipeline
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 > **POST-PIT VERDICT (2026-06-04).** The historical headline numbers on
 > this page — `+0.040 IC` for the linear composite, `+3.79 pp` / `+9.73 pp`
 > meta-label uplift, `+0.022 IC` for ml_regression — are **inflated artifacts

@@ -83,6 +83,8 @@ and membership history pre-2018 would need backfilling first.
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 - Backfill: `quant_engine/data/backfill_earnings.py`
   (`python3 -m quant_engine.data.backfill_earnings --from 2019-01-01`)
 - Study: `quant_engine/research/pead_drift.py` (PIT built-in, not optional)

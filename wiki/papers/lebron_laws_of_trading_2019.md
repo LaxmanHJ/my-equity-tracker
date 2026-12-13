@@ -239,6 +239,8 @@ Feedback loop discipline:
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 ### Implemented / Partially Addressed
 - **Law 6 (Models)**: `RegimeAdaptiveStrategy` encodes regime-conditional model switching — aligned with Lebron's recommendation.
 - **Law 11 (Adaptation)**: Regime features (VIX, Nifty trend, Markov) provide partial adaptation signal.

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StockAnalyzer | Trade Triggers</title>
+  <title>StockAnalyzer | Risk Monitor</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
@@ -32,549 +32,81 @@
     .status-ok    { background: rgba(34,197,94,0.15); color: #22c55e; }
     .status-warn  { background: rgba(234,179,8,0.15);  color: #eab308; }
     .status-crit  { background: rgba(239,68,68,0.15);  color: #ef4444; }
-    .status-info  { background: rgba(59,130,246,0.15); color: #3b82f6; }
 
-    .queue-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    .queue-table th { text-align: left; padding: 0.6rem 0.85rem; color: var(--text-muted); font-weight: 500; border-bottom: 1px solid var(--border-color); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; }
-    .queue-table td { padding: 0.65rem 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.04); }
-    .queue-table tr:hover td { background: rgba(255,255,255,0.02); }
-
-    .btn-sm { padding: 0.35rem 0.9rem; font-size: 0.78rem; border-radius: 6px; cursor: pointer; border: none; font-weight: 600; transition: background 0.15s; }
-    .btn-sm:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-evaluate { background: rgba(139,92,246,0.15); color: #a78bfa; }
-    .btn-evaluate:hover:not(:disabled) { background: rgba(139,92,246,0.28); }
-    .btn-skip { background: rgba(239,68,68,0.1); color: #ef4444; }
-    .btn-skip:hover:not(:disabled) { background: rgba(239,68,68,0.22); }
-    .btn-gen { background: rgba(59,130,246,0.15); color: #3b82f6; }
-    .btn-gen:hover:not(:disabled) { background: rgba(59,130,246,0.28); }
-    .btn-ghost { background: rgba(255,255,255,0.05); color: var(--text-secondary); }
-    .btn-confirm { background: rgba(34,197,94,0.18); color: #22c55e; padding: 0.55rem 1.25rem; font-size: 0.85rem; }
-    .btn-confirm:hover:not(:disabled) { background: rgba(34,197,94,0.28); }
-    .btn-cancel { background: rgba(255,255,255,0.06); color: var(--text-secondary); padding: 0.55rem 1.25rem; font-size: 0.85rem; }
-
-    .queue-status { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }
-    .qs-pending  { background: rgba(234,179,8,0.15); color: #eab308; }
-    .qs-executed, .qs-executed_paper { background: rgba(34,197,94,0.15); color: #22c55e; }
-    .qs-rejected_gap, .qs-rejected_risk, .qs-rejected_user { background: rgba(239,68,68,0.1); color: #ef4444; }
-
-    /* Modal */
-    .modal-backdrop {
-      position: fixed; inset: 0;
-      background: rgba(0,0,0,0.7);
-      backdrop-filter: blur(4px);
-      display: none;
-      align-items: flex-start;
-      justify-content: center;
-      padding: 4rem 1rem 2rem;
-      z-index: 100;
-      overflow-y: auto;
-    }
-    .modal-backdrop.open { display: flex; }
-    .claude-modal {
-      background: #1a1f2e;
-      border: 1px solid var(--border-color);
-      border-radius: 14px;
-      padding: 2rem;
-      max-width: 720px;
-      width: 100%;
-      box-shadow: 0 30px 60px rgba(0,0,0,0.5);
-    }
-    .claude-modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem; gap: 1rem; }
-    .claude-modal-header h3 { margin: 0; font-size: 1.25rem; }
-    .claude-modal-header p { margin: 0.25rem 0 0 0; color: var(--text-muted); font-size: 0.85rem; }
-    .decision-badge {
-      padding: 0.4rem 0.9rem;
-      border-radius: 8px;
-      font-weight: 700;
-      font-size: 0.9rem;
-      letter-spacing: 0.05em;
-    }
-    .decision-GO    { background: rgba(34,197,94,0.18); color: #22c55e; }
-    .decision-NO_GO { background: rgba(239,68,68,0.18); color: #ef4444; }
-
-    .plan-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-      gap: 0.75rem;
-      margin: 1.25rem 0;
-    }
-    .plan-cell {
-      padding: 0.75rem 0.9rem;
-      background: rgba(255,255,255,0.03);
-      border-radius: 8px;
-      border: 1px solid rgba(255,255,255,0.05);
-    }
-    .plan-cell .label { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem; }
-    .plan-cell .value { font-size: 1.05rem; font-weight: 600; color: var(--text-primary); }
-    .plan-cell.accent { background: rgba(34,197,94,0.08); border-color: rgba(34,197,94,0.2); }
-    .plan-cell.danger { background: rgba(239,68,68,0.08); border-color: rgba(239,68,68,0.2); }
-
-    .section-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 1.25rem 0 0.5rem; font-weight: 600; }
-    .rationale {
-      background: rgba(255,255,255,0.02);
-      border-left: 3px solid #8b5cf6;
-      padding: 0.85rem 1rem;
-      border-radius: 4px;
-      font-size: 0.88rem;
-      color: var(--text-secondary);
-      line-height: 1.55;
-    }
-    .bullet-list { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.6; }
-    .bullet-list li { margin-bottom: 0.25rem; }
-
-    .factor-strip {
-      display: flex;
-      gap: 0.4rem;
-      flex-wrap: wrap;
-      font-size: 0.72rem;
-    }
-    .factor-chip {
-      padding: 0.2rem 0.55rem;
-      background: rgba(255,255,255,0.04);
-      border-radius: 4px;
-      color: var(--text-muted);
-    }
-    .factor-chip strong { color: var(--text-primary); margin-left: 0.25rem; }
-    .factor-chip.pos strong { color: #22c55e; }
-    .factor-chip.neg strong { color: #ef4444; }
-
-    .modal-actions { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid rgba(255,255,255,0.06); }
-
-    .modal-loading {
-      text-align: center;
-      padding: 3rem 1rem;
-      color: var(--text-muted);
-    }
-    .spinner {
-      display: inline-block;
-      width: 32px; height: 32px;
-      border: 3px solid rgba(139,92,246,0.2);
-      border-top-color: #8b5cf6;
-      border-radius: 50%;
-      animation: spin 0.9s linear infinite;
-      margin-bottom: 1rem;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    details.executed { margin-top: 2rem; }
-    details.executed summary {
-      cursor: pointer;
-      color: var(--text-muted);
-      font-size: 0.85rem;
-      padding: 0.5rem 0;
-      user-select: none;
-    }
-    details.executed summary:hover { color: var(--text-secondary); }
-    details.executed[open] summary { color: var(--text-primary); }
+    .alert-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    .alert-table th { text-align: left; padding: 0.6rem 0.85rem; color: var(--text-muted); font-weight: 500; border-bottom: 1px solid var(--border-color); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    .alert-table td { padding: 0.65rem 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.04); }
   </style>
 </head>
 <body style="padding-top: 2rem;">
   <main class="main-content" style="padding: 2rem; max-width: 1200px; margin: 0 auto;">
     <div style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center;">
       <div>
-        <h2 style="margin:0;">Trade Triggers</h2>
+        <h2 style="margin:0;">Risk Monitor</h2>
         <p style="color: var(--text-muted); margin: 0.25rem 0 0 0; font-size: 0.9rem;">
-          Claude reviews every signal before it becomes an order.
+          Stop-loss, daily drawdown and sector checks on your holdings. Alerts only; nothing here places orders.
         </p>
       </div>
       <a href="/" class="btn btn-secondary" style="text-decoration: none;">&larr; Back to Dashboard</a>
     </div>
 
-    <!-- Global status strip -->
-    <div class="global-status glass" id="globalStatus">
-      <div class="kv">Paper: <strong id="gsPaper">—</strong></div>
-      <div class="kv">Trading: <strong id="gsHalt">—</strong></div>
+    <div class="global-status glass">
+      <div class="kv">Daily drawdown limit: <strong id="gsHalt">—</strong></div>
       <div class="kv">Open alerts: <strong id="gsAlerts">—</strong></div>
-      <div class="kv">Claude: <strong id="gsClaude">—</strong></div>
       <div class="kv" style="margin-left: auto;">Last check: <strong id="gsChecked">—</strong></div>
     </div>
 
-    <!-- Pending queue -->
     <div class="glass" style="padding: 1.5rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
-        <div>
-          <h3 style="margin: 0;">Pending Signals</h3>
-          <p style="color: var(--text-muted); font-size: 0.8rem; margin: 0.25rem 0 0 0;">
-            Only threshold-passing stocks appear here. Click <strong>Evaluate</strong> to send to Claude.
-          </p>
-        </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button class="btn-sm btn-gen" id="btnGenerate">Generate EOD Queue</button>
-          <button class="btn-sm btn-ghost" id="btnRefreshQueue">Refresh</button>
-        </div>
-      </div>
-
-      <div id="queueSummary" style="margin-bottom: 1rem; display: none;">
-        <div style="display: flex; gap: 1.25rem; font-size: 0.8rem; color: var(--text-muted);">
-          <span>Signal date: <strong id="qsDate">—</strong></span>
-          <span>Execute on: <strong id="qsExecOn">—</strong></span>
-          <span>Pending: <strong id="qsPending">0</strong></span>
-          <span id="qsSkipped" style="display: none;">Skipped: <strong id="qsSkippedCount">0</strong></span>
-        </div>
-      </div>
-
-      <div id="queueTableWrap" style="overflow-x: auto;">
-        <p id="queueEmpty" style="color: var(--text-muted); font-size: 0.88rem; text-align: center; padding: 2.5rem 0;">
-          No pending signals. Click "Generate EOD Queue" to run the scoring engine.
-        </p>
-        <table class="queue-table" id="queueTable" style="display: none;">
-          <thead>
-            <tr>
-              <th>Symbol</th>
-              <th>Source</th>
-              <th>Score</th>
-              <th>ML Conf</th>
-              <th>Signal Price</th>
-              <th>Execute On</th>
-              <th style="text-align: right;">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="queueBody"></tbody>
-        </table>
-      </div>
+      <h3 style="margin: 0 0 1rem 0;">Alerts</h3>
+      <p id="alertsEmpty" style="color: var(--text-muted); font-size: 0.88rem; text-align: center; padding: 2rem 0;">Loading…</p>
+      <table class="alert-table" id="alertsTable" style="display: none;">
+        <thead>
+          <tr><th>Severity</th><th>Check</th><th>Detail</th></tr>
+        </thead>
+        <tbody id="alertsBody"></tbody>
+      </table>
     </div>
-
-    <!-- Today's activity (collapsed by default) -->
-    <details class="executed">
-      <summary id="executedSummary">Today's activity ▾</summary>
-      <div class="glass" style="padding: 1.25rem; margin-top: 0.5rem;">
-        <div style="overflow-x: auto;">
-          <table class="queue-table" id="executedTable">
-            <thead>
-              <tr>
-                <th>Symbol</th>
-                <th>Status</th>
-                <th>Signal Price</th>
-                <th>Exec Price</th>
-                <th>Notes</th>
-              </tr>
-            </thead>
-            <tbody id="executedBody">
-              <tr><td colspan="5" style="color: var(--text-muted); text-align: center; padding: 1rem;">—</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </details>
   </main>
 
-  <!-- ══════════════════ Claude Evaluation Modal ══════════════════ -->
-  <div class="modal-backdrop" id="modalBackdrop">
-    <div class="claude-modal" id="modalContent">
-      <!-- content injected at runtime -->
-    </div>
-  </div>
-
   <script>
-    // ─── Global status ──────────────────────────────────────
-    const setGlobal = (r) => {
-      document.getElementById('gsPaper').textContent = r.paperTrading ? 'ON (safe)' : 'OFF (LIVE)';
-      const haltEl = document.getElementById('gsHalt');
-      haltEl.innerHTML = r.tradingHalted
-        ? '<span class="status-pill status-crit">HALTED</span>'
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function render(r) {
+      document.getElementById('gsHalt').innerHTML = r.tradingHalted
+        ? '<span class="status-pill status-crit">Breached</span>'
         : '<span class="status-pill status-ok">OK</span>';
       document.getElementById('gsAlerts').textContent = r.alertCount ?? 0;
       document.getElementById('gsChecked').textContent = r.checkedAt
         ? new Date(r.checkedAt).toLocaleString() : '—';
-    };
 
-    async function checkClaudeConfig() {
-      // Lightweight probe — the /evaluate endpoint returns 503 cleanly when the
-      // key is missing, so we just wait for first click. Mark as "ready" until
-      // proven otherwise.
-      document.getElementById('gsClaude').innerHTML = '<span class="status-pill status-info">opus-4-7</span>';
-    }
-
-    // ─── Queue loader ───────────────────────────────────────
-    async function loadQueue() {
-      const r = await fetch('/api/signal-queue?status=pending').then(x => x.json());
-      const signals = r.signals || [];
-      const table = document.getElementById('queueTable');
-      const empty = document.getElementById('queueEmpty');
-      const summary = document.getElementById('queueSummary');
-
-      if (signals.length === 0) {
-        table.style.display = 'none';
+      const alerts = r.alerts || [];
+      const empty = document.getElementById('alertsEmpty');
+      const table = document.getElementById('alertsTable');
+      if (alerts.length === 0) {
+        empty.textContent = 'No alerts.';
         empty.style.display = 'block';
-        summary.style.display = 'none';
+        table.style.display = 'none';
         return;
       }
-
+      document.getElementById('alertsBody').innerHTML = alerts.map((a) => {
+        const pill = a.severity === 'critical' ? 'status-crit' : 'status-warn';
+        return `<tr>
+          <td><span class="status-pill ${pill}">${esc(a.severity)}</span></td>
+          <td>${esc(a.type)}</td>
+          <td>${esc(a.message)}</td>
+        </tr>`;
+      }).join('');
       empty.style.display = 'none';
       table.style.display = 'table';
-      summary.style.display = 'block';
-      document.getElementById('qsDate').textContent = signals[0].signal_date || '—';
-      document.getElementById('qsExecOn').textContent = signals[0].execute_on || '—';
-      document.getElementById('qsPending').textContent = signals.length;
-
-      document.getElementById('queueBody').innerHTML = signals.map(s => {
-        const src = s.signal_source || '—';
-        const srcColor = src === 'ML' ? '#22c55e' : '#eab308';
-        const conf = s.ml_confidence != null ? Number(s.ml_confidence).toFixed(1) + '%' : '—';
-        const score = s.composite_score != null ? Number(s.composite_score).toFixed(1) : '—';
-        const price = s.signal_price != null ? '₹' + Number(s.signal_price).toFixed(2) : '—';
-        return `
-          <tr id="qrow-${s.id}">
-            <td><strong>${s.symbol}</strong></td>
-            <td><span style="color: ${srcColor}; font-weight: 600; font-size: 0.75rem;">${src}</span></td>
-            <td>${score}</td>
-            <td>${conf}</td>
-            <td>${price}</td>
-            <td>${s.execute_on || '—'}</td>
-            <td style="text-align: right;">
-              <button class="btn-sm btn-evaluate" onclick="doEvaluate(${s.id}, this)">Evaluate</button>
-              <button class="btn-sm btn-skip" onclick="doSkip(${s.id}, this)">Skip</button>
-            </td>
-          </tr>`;
-      }).join('');
     }
 
-    // ─── Today's activity (executed + rejected) ────────────
-    async function loadExecuted() {
-      const r = await fetch('/api/signal-queue?status=all&limit=50').then(x => x.json());
-      const today = new Date().toISOString().slice(0, 10);
-      const rows = (r.signals || []).filter(s =>
-        s.status !== 'pending' && (s.signal_date === today || (s.executed_at || '').startsWith(today)),
-      );
-      const body = document.getElementById('executedBody');
-      const summary = document.getElementById('executedSummary');
-      summary.textContent = `Today's activity (${rows.length}) ▾`;
-      if (rows.length === 0) {
-        body.innerHTML = `<tr><td colspan="5" style="color: var(--text-muted); text-align: center; padding: 1rem;">No activity yet today.</td></tr>`;
-        return;
-      }
-      body.innerHTML = rows.map(s => `
-        <tr>
-          <td><strong>${s.symbol}</strong></td>
-          <td><span class="queue-status qs-${s.status}">${s.status}</span></td>
-          <td>${s.signal_price != null ? '₹' + Number(s.signal_price).toFixed(2) : '—'}</td>
-          <td>${s.exec_price != null ? '₹' + Number(s.exec_price).toFixed(2) : '—'}</td>
-          <td style="font-size: 0.78rem; color: var(--text-muted);">${s.reject_reason || s.order_id || '—'}</td>
-        </tr>`).join('');
-    }
-
-    // ─── Modal helpers ──────────────────────────────────────
-    const modal = document.getElementById('modalBackdrop');
-    const modalBody = document.getElementById('modalContent');
-
-    function openModal(html) {
-      modalBody.innerHTML = html;
-      modal.classList.add('open');
-    }
-    function closeModal() {
-      modal.classList.remove('open');
-      modalBody.innerHTML = '';
-    }
-    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
-
-    function renderLoading(symbol) {
-      return `
-        <div class="modal-loading">
-          <div class="spinner"></div>
-          <div style="font-size: 1rem; color: var(--text-primary);">Claude is analyzing ${symbol}…</div>
-          <div style="font-size: 0.8rem; margin-top: 0.5rem;">Checking factor coherence, computing entry, sizing position, setting stop.</div>
-        </div>`;
-    }
-
-    function renderError(msg, detail) {
-      return `
-        <div class="claude-modal-header">
-          <div><h3 style="color: #ef4444;">Evaluation failed</h3></div>
-        </div>
-        <div class="rationale" style="border-left-color: #ef4444; color: #fecaca;">
-          ${msg}${detail ? `<br><span style="font-size: 0.8rem; opacity: 0.7;">${detail}</span>` : ''}
-        </div>
-        <div class="modal-actions">
-          <button class="btn-sm btn-cancel" onclick="closeModal()">Close</button>
-        </div>`;
-    }
-
-    function factorChips(factors) {
-      if (!factors) return '';
-      const order = ['momentum', 'volatility', 'rsi', 'bollinger', 'macd', 'relative_strength', 'volume'];
-      return order.filter(k => factors[k]).map(k => {
-        const score = factors[k].score;
-        const cls = score > 0.1 ? 'pos' : score < -0.1 ? 'neg' : '';
-        const label = k === 'relative_strength' ? 'RS' : k.charAt(0).toUpperCase() + k.slice(1);
-        return `<span class="factor-chip ${cls}">${label}<strong>${Number(score).toFixed(2)}</strong></span>`;
-      }).join('');
-    }
-
-    function renderPlan(resp) {
-      const { plan, context } = resp;
-      const isGo = plan.decision === 'GO';
-      const concerns = (plan.concerns || []).filter(Boolean);
-      const failed = (plan.failed_checks || []).filter(Boolean);
-
-      const planCells = isGo ? `
-        <div class="plan-grid">
-          <div class="plan-cell accent"><div class="label">Qty</div><div class="value">${plan.qty}</div></div>
-          <div class="plan-cell accent"><div class="label">Limit</div><div class="value">₹${Number(plan.limit_price).toFixed(2)}</div></div>
-          <div class="plan-cell danger"><div class="label">Stop</div><div class="value">₹${Number(plan.stop_price).toFixed(2)}</div></div>
-          <div class="plan-cell"><div class="label">Target</div><div class="value">₹${Number(plan.target_price).toFixed(2)}</div></div>
-          <div class="plan-cell"><div class="label">Size %</div><div class="value">${Number(plan.size_pct_of_portfolio).toFixed(2)}%</div></div>
-          <div class="plan-cell"><div class="label">R:R</div><div class="value">${Number(plan.reward_to_risk).toFixed(2)}</div></div>
-        </div>` : '';
-
-      const failedBlock = failed.length ? `
-        <div class="section-label">Why Claude rejected</div>
-        <ul class="bullet-list" style="color: #fecaca;">${failed.map(f => `<li>${f}</li>`).join('')}</ul>` : '';
-
-      const concernsBlock = concerns.length ? `
-        <div class="section-label">Caveats</div>
-        <ul class="bullet-list">${concerns.map(c => `<li>${c}</li>`).join('')}</ul>` : '';
-
-      const actions = isGo ? `
-        <button class="btn-sm btn-cancel" onclick="closeModal()">Cancel</button>
-        <button class="btn-sm btn-confirm" id="btnConfirm" onclick="doConfirm(${context._signalId}, this)">Confirm &amp; Execute</button>
-      ` : `
-        <button class="btn-sm btn-cancel" onclick="closeModal()">Close</button>
-        <button class="btn-sm btn-skip" onclick="doSkipFromModal(${context._signalId}, this)">Skip this signal</button>
-      `;
-
-      return `
-        <div class="claude-modal-header">
-          <div>
-            <h3>${plan.symbol || context.symbol}</h3>
-            <p>Composite ${Number(context.compositeScore).toFixed(1)} • ${context.signalSource} source${context.mlConfidencePct != null ? ` • ML conf ${Number(context.mlConfidencePct).toFixed(1)}%` : ''} • Gap ${Number(plan.gap_pct ?? context.gapPctFromSignal).toFixed(2)}%</p>
-          </div>
-          <div class="decision-badge decision-${plan.decision}">${plan.decision}</div>
-        </div>
-
-        ${planCells}
-
-        <div class="section-label">Claude's rationale</div>
-        <div class="rationale">${plan.rationale || '(no rationale returned)'}</div>
-
-        ${failedBlock}
-        ${concernsBlock}
-
-        <div class="section-label">Factor breakdown</div>
-        <div class="factor-strip">${factorChips(context.factors)}</div>
-
-        <div class="modal-actions">${actions}</div>`;
-    }
-
-    // ─── Actions ────────────────────────────────────────────
-    window.doEvaluate = async function (id, btn) {
-      const symbol = btn.closest('tr').querySelector('td strong').textContent;
-      btn.disabled = true;
-      btn.textContent = '…';
-      openModal(renderLoading(symbol));
-      try {
-        const r = await fetch(`/api/signal-queue/${id}/evaluate`, { method: 'POST' }).then(x => x.json());
-        if (r.error) {
-          const detailMap = {
-            claude_not_configured: 'Add ANTHROPIC_API_KEY to .env and restart the server.',
-            scoring_engine_unreachable: 'Python quant engine (port 5001) is not responding.',
-            symbol_not_in_scores: 'The scoring engine did not return this symbol.',
-            no_current_price: 'No cached price bars for this symbol.',
-          };
-          openModal(renderError(r.error, detailMap[r.error] || r.detail || ''));
-          return;
-        }
-        r.context._signalId = id;
-        openModal(renderPlan(r));
-      } catch (err) {
-        openModal(renderError('Network error', err.message));
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Evaluate';
-      }
-    };
-
-    window.doConfirm = async function (id, btn) {
-      btn.disabled = true;
-      btn.textContent = 'Placing order…';
-      try {
-        const r = await fetch(`/api/signal-queue/${id}/execute`, { method: 'POST' }).then(x => x.json());
-        if (r.error) {
-          alert('Execute error: ' + r.error);
-        } else if (r.status === 'rejected_gap') {
-          alert(`Rejected: gap ${r.gapPct}% exceeds limit.\nSignal ₹${r.signalPrice} → Current ₹${r.currentPrice}`);
-        } else if (r.status === 'rejected_risk') {
-          alert('Rejected: ' + r.reason);
-        } else {
-          alert(`${r.status === 'executed_paper' ? 'PAPER ' : ''}Order placed.\n${r.symbol} @ ₹${r.execPrice}\nOrder ID: ${r.orderId}`);
-        }
-        closeModal();
-        await Promise.all([loadQueue(), loadExecuted()]);
-      } catch (err) {
-        alert('Execute failed: ' + err.message);
-        btn.disabled = false;
-        btn.textContent = 'Confirm & Execute';
-      }
-    };
-
-    window.doSkip = async function (id, btn) {
-      btn.disabled = true;
-      btn.textContent = '…';
-      try {
-        await fetch(`/api/signal-queue/${id}/reject`, { method: 'POST' });
-        await Promise.all([loadQueue(), loadExecuted()]);
-      } catch (err) {
-        alert('Skip failed: ' + err.message);
-        btn.disabled = false;
-        btn.textContent = 'Skip';
-      }
-    };
-
-    window.doSkipFromModal = async function (id, btn) {
-      btn.disabled = true;
-      btn.textContent = '…';
-      try {
-        await fetch(`/api/signal-queue/${id}/reject`, { method: 'POST' });
-        closeModal();
-        await Promise.all([loadQueue(), loadExecuted()]);
-      } catch (err) {
-        alert('Skip failed: ' + err.message);
-      }
-    };
-
-    window.closeModal = closeModal;
-
-    // ─── Generate & refresh ─────────────────────────────────
-    document.getElementById('btnGenerate').addEventListener('click', async function () {
-      const btn = this;
-      btn.disabled = true;
-      btn.textContent = 'Scoring…';
-      try {
-        const r = await fetch('/api/signal-queue/generate', { method: 'POST' }).then(x => x.json());
-        const skipped = r.skipped?.length || 0;
-        if (skipped) {
-          document.getElementById('qsSkipped').style.display = 'inline';
-          document.getElementById('qsSkippedCount').textContent = skipped;
-        }
-        if (r.longSignals === 0) {
-          alert(`Scored ${r.totalScored} stocks. 0 passed conviction gates today.\n${skipped ? skipped + ' signal(s) skipped — mainly below composite/ML/liquidity thresholds.' : ''}`);
-        }
-        await loadQueue();
-      } catch (err) {
-        alert('Generate failed: ' + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Generate EOD Queue';
-      }
-    });
-
-    document.getElementById('btnRefreshQueue').addEventListener('click', async () => {
-      await Promise.all([loadQueue(), loadExecuted(), loadStatus()]);
-    });
-
-    async function loadStatus() {
-      try {
-        const r = await fetch('/api/risk/status').then(x => x.json());
-        setGlobal(r);
-      } catch {
-        // swallow — status strip keeps previous values
-      }
-    }
-
-    // ─── Init ───────────────────────────────────────────────
-    checkClaudeConfig();
-    loadStatus().catch(() => {});
-    loadQueue().catch(err => { document.getElementById('queueEmpty').textContent = 'ERROR: ' + err.message; });
-    loadExecuted().catch(() => {});
+    fetch('/api/risk/status')
+      .then((x) => x.json())
+      .then(render)
+      .catch((err) => {
+        document.getElementById('alertsEmpty').textContent = 'Could not load risk status: ' + err.message;
+      });
   </script>
 </body>
 </html>

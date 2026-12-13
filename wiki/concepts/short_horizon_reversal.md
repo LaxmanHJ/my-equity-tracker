@@ -100,6 +100,8 @@ cannot be monetized on this book: not standalone (costs), not as overlay
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 - Experiment runners: `quant_engine/research/short_horizon.py`,
   `quant_engine/research/entry_timing.py`
 - Outputs: `data/short_horizon_experiment.json`,

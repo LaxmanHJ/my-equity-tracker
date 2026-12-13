@@ -1,5 +1,7 @@
 # Point-in-time universe — survivorship-bias correction (P2-c)
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 **Status**: infrastructure landed; NIFTY200 ingested (367 rows, hand-built);
 automated scraper landed 2026-08-03 but its NIFTY200 control run does **not**
 yet reproduce the hand-built data — see § Automated sourcing below. NIFTY500

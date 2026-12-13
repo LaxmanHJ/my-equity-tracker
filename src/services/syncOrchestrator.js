@@ -13,7 +13,7 @@
  * freshness report is attached so callers can alert on stale tables.
  *
  * The Python quant engine (QUANT_ENGINE_URL) must be reachable for the fii /
- * vix / sentiment / eod / freshness steps; each degrades to ok:false with an
+ * vix / eod / freshness steps; each degrades to ok:false with an
  * explanatory detail if it is not.
  */
 import {
@@ -46,7 +46,6 @@ export async function runEodSync() {
     bulkDeals: { ok: false, detail: null },
     pcrOi:     { ok: false, detail: null },
     vix:       { ok: false, detail: null },
-    sentiment: { ok: false, detail: null },
     eod:       { ok: false, detail: null },
     intraday:  { ok: false, detail: null },
     ivChain:   { ok: false, detail: null },
@@ -106,46 +105,6 @@ export async function runEodSync() {
   } catch (e) {
     console.warn('[ForceSync] ⚠️ VIX sync skipped (quant engine unavailable):', e.message);
     subSyncs.vix = { ok: false, detail: { error: `quant engine unavailable: ${e.message}` } };
-  }
-
-  // Score today's sentiment from stock_news (and NewsAPI if configured)
-  // and upsert into sentiment_daily. Runs after stock_news is populated by
-  // getAllQuotes above, so the same force-sync picks up news → score in
-  // one pass. Idempotent: UPSERT on (symbol, date).
-  try {
-    const sentRes = await fetch(
-      `${QUANT_ENGINE_URL}/api/sync/sentiment?days=1`,
-      { method: 'POST' },
-    );
-    const sentData = await sentRes.json();
-    if (sentData.success) {
-      console.log(
-        `[ForceSync] ✅ Sentiment synced: ${sentData.symbols} symbols, ` +
-        `${sentData.articles} articles, ${sentData.rows_written} rows ` +
-        `(scorers: ${(sentData.available_scorers || []).join(',') || 'none'})`,
-      );
-      subSyncs.sentiment = {
-        ok: true,
-        detail: {
-          symbols:           sentData.symbols,
-          articles:          sentData.articles,
-          rows_written:      sentData.rows_written,
-          available_scorers: sentData.available_scorers,
-        },
-      };
-    } else {
-      console.warn(`[ForceSync] ⚠️ Sentiment sync failed: ${sentData.error}`);
-      subSyncs.sentiment = {
-        ok: false,
-        detail: {
-          error:             sentData.error,
-          available_scorers: sentData.available_scorers,
-        },
-      };
-    }
-  } catch (e) {
-    console.warn('[ForceSync] ⚠️ Sentiment sync skipped (quant engine unavailable):', e.message);
-    subSyncs.sentiment = { ok: false, detail: { error: `quant engine unavailable: ${e.message}` } };
   }
 
   // Gap-fill sector_indices + delivery_data from each table's max(date) → today.

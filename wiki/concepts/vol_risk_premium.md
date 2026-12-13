@@ -90,6 +90,8 @@ First position (2026-06-10 snapshot): spot 23,215 → 21500P(buy) /
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 - Study: `quant_engine/research/vol_risk_premium.py`
 - VIX deep history: `quant_engine/data/backfill_regime.py --from-yahoo`
 - Collector: `src/services/optionChainService.js` (+ db.js tables, Force

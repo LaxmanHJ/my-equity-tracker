@@ -4,10 +4,9 @@ import {
   getHistoricalData,
   getPortfolioSummary,
   getQuote,
-  getBenchmarkData,
-  fetchIndexData
+  getBenchmarkData
 } from '../services/stockData.js';
-import { getFullAnalysis, generateSignals } from '../analysis/technicals.js';
+import { getFullAnalysis } from '../analysis/technicals.js';
 import {
   buildCorrelationMatrix,
   findHighCorrelations,
@@ -24,27 +23,18 @@ import {
   createAlert,
   getActiveAlerts,
   triggerAlert,
-  saveDailyReport,
-  getDailyReport,
-  getNews,
   getAnalystRatings,
   getShareholding,
   getSectorMomentum,
   getBulkDeals,
-  saveSignalsLog,
-  getSignalsHistory,
   saveRiskAlerts,
   getRecentRiskAlerts,
   acknowledgeRiskAlert,
-  getPendingSignals,
-  getAllSignals,
   getIVCollectionStatus,
 } from '../database/db.js';
 import { runRiskChecks } from '../risk/riskManager.js';
 import { createEodPriceProvider } from '../risk/priceProvider.js';
-import { computePositionSizes } from '../risk/positionSizing.js';
 import { riskLimits } from '../config/riskLimits.js';
-import { generateQueue, executeSignal, rejectSignal, evaluateSignal } from '../services/signalQueueService.js';
 import { getEquityMovers } from '../services/angelOneMarketData.js';
 import { openPaperCondor, getPaperBook } from '../services/paperCondorService.js';
 import { runEodSync } from '../services/syncOrchestrator.js';
@@ -184,37 +174,6 @@ router.get('/analysis/technicals/:symbol', async (req, res) => {
 });
 
 /**
- * GET /api/analysis/signals
- * Get trading signals for all portfolio stocks
- */
-router.get('/analysis/signals', async (req, res) => {
-  try {
-    const results = await Promise.all(
-      portfolio.map(async (stock) => {
-        const historical = await getHistoricalData(stock.symbol, '3m');
-        if (historical.length > 0) {
-          const prices = historical.map(d => d.close);
-          const dates = historical.map(d => d.date);
-          const stockSignals = generateSignals(prices, dates);
-          return {
-            symbol: stock.displaySymbol,
-            name: stock.name,
-            sector: stock.sector,
-            ...stockSignals
-          };
-        }
-        return null;
-      })
-    );
-    const signals = results.filter(Boolean);
-
-    res.json({ signals, generatedAt: new Date().toISOString() });
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to generate signals' });
-  }
-});
-
-/**
  * GET /api/analysis/correlation
  * Get correlation matrix for portfolio
  */
@@ -350,84 +309,6 @@ router.delete('/alerts/:id', async (req, res) => {
 });
 
 // ============================================
-// Reports Endpoints
-// ============================================
-
-/**
- * GET /api/reports/daily
- * Generate or retrieve daily report
- */
-router.get('/reports/daily', async (req, res) => {
-  try {
-    const today = new Date().toISOString().split('T')[0];
-
-    // Check if report already exists
-    let report = await getDailyReport(today);
-
-    if (!report) {
-      // Generate new report
-      const summary = await getPortfolioSummary();
-      const diversification = await analyzeDiversification(90);
-
-      // Collect signals for all stocks
-      const analysisResults = await Promise.all(
-        portfolio.map(async (stock) => {
-          const historical = await getHistoricalData(stock.symbol, '3m');
-          if (historical.length > 0) {
-            const prices = historical.map(d => d.close);
-            const signals = generateSignals(prices, historical.map(d => d.date));
-            return {
-              symbol: stock.displaySymbol,
-              name: stock.name,
-              signals: signals.signals
-            };
-          }
-          return null;
-        })
-      );
-      const stockAnalysis = analysisResults.filter(Boolean);
-
-      const reportData = {
-        date: today,
-        portfolio: summary,
-        diversification,
-        stockAnalysis,
-        marketStatus: isMarketOpen() ? 'OPEN' : 'CLOSED',
-        generatedAt: new Date().toISOString()
-      };
-
-      await saveDailyReport(today, reportData);
-      report = { report_data: reportData };
-    }
-
-    res.json(report.report_data);
-  } catch (error) {
-    console.error('Report error:', error);
-    res.status(500).json({ error: 'Failed to generate report' });
-  }
-});
-
-/**
- * Check if Indian market is currently open
- */
-function isMarketOpen() {
-  const now = new Date();
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const istTime = new Date(now.getTime() + istOffset);
-
-  const day = istTime.getUTCDay();
-  const hours = istTime.getUTCHours();
-  const minutes = istTime.getUTCMinutes();
-  const time = hours * 60 + minutes;
-
-  // Market hours: 9:15 AM to 3:30 PM IST, Mon-Fri
-  const marketOpen = 9 * 60 + 15;
-  const marketClose = 15 * 60 + 30;
-
-  return day >= 1 && day <= 5 && time >= marketOpen && time <= marketClose;
-}
-
-// ============================================
 // Sync Endpoints
 // ============================================
 
@@ -470,188 +351,6 @@ router.post('/sync/benchmark', async (req, res) => {
   } catch (error) {
     console.error('Benchmark sync error:', error);
     res.status(500).json({ error: 'Failed to sync benchmark data' });
-  }
-});
-
-// ============================================
-// Quant Engine Proxy (Python FastAPI on :5001)
-// ============================================
-
-const QUANT_ENGINE_URL = 'http://localhost:5001';
-
-// ============================================
-// The Sicilian — Unified Decision Engine Proxy
-// ============================================
-
-router.get('/sicilian/:symbol', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/sicilian/${req.params.symbol}`);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('Sicilian engine error:', error);
-    res.status(502).json({ error: 'Sicilian engine unavailable. Is the Python server running on port 5001?' });
-  }
-});
-
-router.get('/sicilian', async (req, res) => {
-  try {
-    const universe = portfolio.map(p => p.displaySymbol).join(',');
-    const response = await fetch(
-      `${QUANT_ENGINE_URL}/api/sicilian?symbols=${encodeURIComponent(universe)}`
-    );
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('Sicilian engine error:', error);
-    res.status(502).json({ error: 'Sicilian engine unavailable.' });
-  }
-});
-
-/**
- * GET /api/ic-weights
- * Current IC-adaptive factor weights vs static fallback.
- */
-router.get('/ic-weights', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/ic-weights`);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    res.status(502).json({ error: 'Quant engine unavailable.' });
-  }
-});
-
-router.get('/quant/scores', async (req, res) => {
-  try {
-    // Restrict scoring to the user's portfolio. Without this the Python engine
-    // would iterate every symbol in price_history (~200 after the Nifty 200
-    // training-universe backfill) and blow past undici's headersTimeout.
-    const universe = portfolio.map(p => p.displaySymbol).join(',');
-    const response = await fetch(
-      `${QUANT_ENGINE_URL}/api/scores?symbols=${encodeURIComponent(universe)}`
-    );
-    const data = await response.json();
-    res.json(data);
-
-    // Persist today's signals for later verification (fire-and-forget, non-blocking)
-    if (data.stocks?.length) {
-      saveSignalsLog(data.stocks.map(s => ({
-        symbol:          s.symbol,
-        signal:          s.signal,
-        linear_signal:   s.linear_signal ?? null,
-        ml_verdict:      s.ml_verdict ?? null,
-        composite_score: s.composite_score,
-        ml_confidence:   s.ml_confidence ?? null,
-        meta_prob:       s.meta_prob ?? null,
-        meta_pass:       s.meta_pass ?? null,
-      }))).catch(err => console.error('signals_log write failed:', err));
-    }
-  } catch (error) {
-    console.error('Quant engine error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable. Is the Python server running on port 5001?' });
-  }
-});
-
-/**
- * GET /api/quant/signals/history?symbol=RELIANCE&limit=90
- * Returns historical Sicilian signals with 20-day forward returns for verification.
- */
-router.get('/quant/signals/history', async (req, res) => {
-  try {
-    const { symbol, limit } = req.query;
-    const rows = await getSignalsHistory(
-      symbol ? symbol.toUpperCase() : null,
-      limit ? parseInt(limit, 10) : 90
-    );
-    res.json({ count: rows.length, signals: rows });
-  } catch (error) {
-    console.error('signals history error:', error);
-    res.status(500).json({ error: 'Failed to retrieve signal history' });
-  }
-});
-
-/**
- * GET /api/signal-quality?limit=500
- * Proxies to Python quant engine: IC, ICIR, hit rate, signal journal.
- */
-router.get('/signal-quality', async (req, res) => {
-  try {
-    const limit = req.query.limit || 500;
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/quant/signal-quality?limit=${limit}`);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('signal-quality error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable.' });
-  }
-});
-
-/**
- * GET /api/signal-quality/series?horizon=20&track=linear&limit=500
- * Chronological per-date Spearman IC for a (track, horizon) pair.
- */
-router.get('/signal-quality/series', async (req, res) => {
-  try {
-    const params = new URLSearchParams({
-      horizon: req.query.horizon || 20,
-      track:   req.query.track   || 'linear',
-      limit:   req.query.limit   || 500,
-    });
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/quant/signal-quality/series?${params}`);
-    const data = await response.json();
-    res.status(response.status).json(data);
-  } catch (error) {
-    console.error('signal-quality series error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable.' });
-  }
-});
-
-/**
- * GET /api/ml/diagnostic — walk-forward purged CV results (cached).
- * POST /api/ml/diagnostic — trigger a re-run in the background.
- * Both proxy to the Python engine so the dashboard can reach ML quality data.
- */
-router.get('/ml/diagnostic', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/ml/diagnostic`);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('ml/diagnostic error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable.' });
-  }
-});
-
-router.post('/ml/diagnostic', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/ml/diagnostic`, { method: 'POST' });
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('ml/diagnostic trigger error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable.' });
-  }
-});
-
-router.post('/quant/backtest', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/quant/backtest/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req.body)
-    });
-
-    if (!response.ok) {
-      const errData = await response.json();
-      return res.status(response.status).json(errData);
-    }
-
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('Quant API Backtest error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable.' });
   }
 });
 
@@ -716,48 +415,6 @@ router.get('/news', async (req, res) => {
   }
 });
 
-router.get('/quant/scores/:symbol', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/api/scores/${req.params.symbol}`);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('Quant engine error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable' });
-  }
-});
-
-/**
- * GET /api/index-analysis
- * Proxy to Python quant engine for Markov Chain & Mean Reversion index analysis
- */
-router.get('/index-analysis', async (req, res) => {
-  try {
-    const response = await fetch(`${QUANT_ENGINE_URL}/index-analysis`);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    console.error('Index analysis error:', error);
-    res.status(502).json({ error: 'Quant engine unavailable for index analysis' });
-  }
-});
-
-/**
- * POST /api/sync/indexes
- * Manually trigger NIFTY + SENSEX data sync
- */
-router.post('/sync/indexes', async (req, res) => {
-  try {
-    const forceRefresh = req.query.force === 'true';
-    console.log(`[API] Syncing index data (force=${forceRefresh})...`);
-    const results = await fetchIndexData('1y', forceRefresh);
-    res.json({ success: true, indexes: results });
-  } catch (error) {
-    console.error('Index sync error:', error);
-    res.status(500).json({ error: 'Failed to sync index data' });
-  }
-});
-
 
 // ============================================
 // Fundamentals — RapidAPI Stock Fundamentals
@@ -809,21 +466,6 @@ router.get('/fundamentals', async (req, res) => {
   } catch (error) {
     console.error('Fundamentals list error:', error);
     res.status(500).json({ error: 'Failed to list fundamentals' });
-  }
-});
-
-/**
- * GET /api/fundamentals/:symbol/news
- * Returns recent news articles for a stock
- */
-router.get('/fundamentals/:symbol/news', async (req, res) => {
-  try {
-    const symbol = req.params.symbol.toUpperCase();
-    const news = await getNews(symbol);
-    res.json(news);
-  } catch (error) {
-    console.error('Fundamentals news error:', error);
-    res.status(500).json({ error: 'Failed to get news' });
   }
 });
 
@@ -963,8 +605,8 @@ router.get('/bulk-deals/:symbol', async (req, res) => {
 //
 // All risk checks are on-demand. There is no cron — the system runs
 // on localhost and is not guaranteed to be up during market hours.
-// Callers that matter: the dashboard (GET /api/risk/status), any
-// pre-trade safety gate (Chunk 3), and manual refreshes from the UI.
+// Callers that matter: the dashboard (GET /api/risk/status) and manual
+// refreshes from the UI.
 
 /**
  * POST /api/risk/check
@@ -978,10 +620,7 @@ router.post('/risk/check', async (req, res) => {
     if (result.alerts.length > 0) {
       await saveRiskAlerts(result.alerts);
     }
-    res.json({
-      ...result,
-      paperTrading: riskLimits.paperTrading,
-    });
+    res.json(result);
   } catch (err) {
     console.error('Risk check error:', err);
     res.status(500).json({ error: 'Failed to run risk checks', detail: err.message });
@@ -1000,7 +639,6 @@ router.get('/risk/status', async (req, res) => {
     res.json({
       checkedAt: result.checkedAt,
       tradingHalted: result.tradingHalted,
-      paperTrading: riskLimits.paperTrading,
       alertCount: result.alertCount,
       alerts: result.alerts,
       circuitBreaker: result.circuitBreaker,
@@ -1011,7 +649,6 @@ router.get('/risk/status', async (req, res) => {
       limits: {
         dailyCircuitBreakerPct: riskLimits.portfolio.dailyCircuitBreakerPct,
         maxSectorConcentrationPct: riskLimits.portfolio.maxSectorConcentrationPct,
-        maxPositionPct: riskLimits.position.maxPositionPct,
       },
     });
   } catch (err) {
@@ -1047,130 +684,6 @@ router.post('/risk/alerts/:id/acknowledge', async (req, res) => {
   } catch (err) {
     console.error('Acknowledge alert error:', err);
     res.status(500).json({ error: 'Failed to acknowledge alert', detail: err.message });
-  }
-});
-
-/**
- * GET /api/risk/position-sizes
- * Preview inverse-vol position sizes for the current portfolio given an
- * AUM value. Query: ?portfolioValue=1000000
- */
-router.get('/risk/position-sizes', async (req, res) => {
-  try {
-    const portfolioValue = parseFloat(req.query.portfolioValue);
-    if (!portfolioValue || portfolioValue <= 0) {
-      return res.status(400).json({ error: 'portfolioValue query param required' });
-    }
-    const priceProvider = createEodPriceProvider(60);
-    const positions = [];
-    for (const p of portfolio) {
-      const { currentPrice, bars } = await priceProvider(p.symbol);
-      if (currentPrice) {
-        positions.push({ symbol: p.displaySymbol, currentPrice, bars });
-      }
-    }
-    const sizes = computePositionSizes(positions, portfolioValue);
-    res.json({ portfolioValue, sizes });
-  } catch (err) {
-    console.error('Position sizes error:', err);
-    res.status(500).json({ error: 'Failed to compute position sizes', detail: err.message });
-  }
-});
-
-// ============================================
-// Signal Queue (Trade Triggers)
-// ============================================
-//
-// User-driven trade flow:
-//   1. Generate queue from EOD scoring (POST /generate)
-//   2. User reviews pending signals on the UI
-//   3. User clicks Execute or Skip per row
-
-/**
- * POST /api/signal-queue/generate
- * Run the quant scoring engine and enqueue every LONG signal for review.
- */
-router.post('/signal-queue/generate', async (req, res) => {
-  try {
-    const result = await generateQueue();
-    res.json(result);
-  } catch (err) {
-    console.error('Signal queue generation error:', err);
-    res.status(500).json({ error: 'Failed to generate signal queue', detail: err.message });
-  }
-});
-
-/**
- * GET /api/signal-queue
- * Return queued signals. Query: ?status=pending|all&limit=100
- */
-router.get('/signal-queue', async (req, res) => {
-  try {
-    const status = req.query.status || 'pending';
-    const limit = parseInt(req.query.limit, 10) || 100;
-    const signals = status === 'pending'
-      ? await getPendingSignals()
-      : await getAllSignals(limit);
-    res.json({ count: signals.length, signals });
-  } catch (err) {
-    console.error('Signal queue fetch error:', err);
-    res.status(500).json({ error: 'Failed to fetch signal queue', detail: err.message });
-  }
-});
-
-/**
- * POST /api/signal-queue/:id/evaluate
- * Ask Claude (opus-4-7) for a GO/NO_GO execution plan — entry price, qty,
- * stop, target, rationale. Separate from /execute so the UI can show the
- * plan and let the user confirm before any order is placed.
- */
-router.post('/signal-queue/:id/evaluate', async (req, res) => {
-  try {
-    const id = parseInt(req.params.id, 10);
-    const result = await evaluateSignal(id);
-    if (result.error) return res.status(400).json(result);
-    res.json(result);
-  } catch (err) {
-    console.error('Signal evaluate error:', err);
-    if (err.code === 'MISSING_ANTHROPIC_KEY') {
-      return res.status(503).json({ error: 'claude_not_configured', detail: err.message });
-    }
-    if (err.code === 'CLAUDE_PARSE_FAILED') {
-      return res.status(502).json({ error: 'claude_parse_failed', detail: err.message, rawText: err.rawText });
-    }
-    res.status(500).json({ error: 'Failed to evaluate signal', detail: err.message });
-  }
-});
-
-/**
- * POST /api/signal-queue/:id/execute
- * User approves a signal — gap check + paper/live order.
- */
-router.post('/signal-queue/:id/execute', async (req, res) => {
-  try {
-    const id = parseInt(req.params.id, 10);
-    const result = await executeSignal(id);
-    if (result.error) return res.status(400).json(result);
-    res.json(result);
-  } catch (err) {
-    console.error('Signal execute error:', err);
-    res.status(500).json({ error: 'Failed to execute signal', detail: err.message });
-  }
-});
-
-/**
- * POST /api/signal-queue/:id/reject
- * User skips a signal.
- */
-router.post('/signal-queue/:id/reject', async (req, res) => {
-  try {
-    const id = parseInt(req.params.id, 10);
-    const result = await rejectSignal(id);
-    if (result.error) return res.status(400).json(result);
-    res.json(result);
-  } catch (err) {
-    console.error('Signal reject error:', err);
-    res.status(500).json({ error: 'Failed to reject signal', detail: err.message });
   }
 });
 

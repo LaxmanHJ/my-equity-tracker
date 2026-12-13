@@ -1,5 +1,7 @@
 # Live Trading Readiness Checklist
 
+> **Retired 2026-12-14 — history only.** The signal queue, conviction gates, Claude execution gate and position sizing this checklist tracked were removed; no live trading path exists. See [retired_engine_2026_12.md](concepts/retired_engine_2026_12.md).
+
 **Assessment Date**: 2026-04-06  
 **Verdict**: NOT READY — estimated 6–8 weeks of work before safe real-money deployment  
 **Full analysis**: This file is the living checklist. Check off items as implemented.

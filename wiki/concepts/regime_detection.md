@@ -1,5 +1,7 @@
 # Market Regime Detection
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 ## What Is a Regime
 
 A regime is a persistent state of the market (BULL, BEAR, SIDEWAYS) that changes which strategies work. Momentum dominates BULL; mean-reversion dominates BEAR.

@@ -25,16 +25,17 @@ Wiki operations:
 ```bash
 npm run fetch          # Backfill historical price data into SQLite
 
-# Backfill India VIX into market_regime table (required for regime features):
+# Backfill India VIX into market_regime table (market context):
 python3 -m quant_engine.data.backfill_regime --from-csv ~/Downloads/india_vix.csv
 # Download CSV from: nseindia.com → Market Data → Volatility → Historical VIX
 ```
 
 ### Testing
 ```bash
-npm test                                    # Node.js tests
-cd quant_engine && python -m pytest tests/  # Python tests
-python -m pytest tests/test_sicilian.py     # Single Python test file
+npm test                                          # Node.js tests
+python -m pytest quant_engine/tests/ -q           # Python data-service tests
+python -m pytest catalan/tests/ -q                # CATALAN tests
+python -m pytest quant_engine/tests/test_membership.py  # Single Python test file
 ```
 
 ### Health checks
@@ -47,60 +48,43 @@ curl http://localhost:5001/health
 
 **Dual-engine design:**
 - **Node.js/Express** (port 3000) — web server, API gateway, portfolio management, Turso writes
-- **Python/FastAPI** (port 5001) — heavy quant computation (multi-factor scoring, backtesting, ML)
-- **Turso (libSQL cloud)** — single source of truth; Node writes, Python reads. Access via `@libsql/client` (Node) or `quant_engine/data/turso_client.py` (Python). Credentials in `.env` (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`). Legacy `data/portfolio.db` was retired 2026-04-18.
+- **Python/FastAPI** (port 5001) — data service: EOD gap-fills (sector indices, delivery), India VIX and FII/DII syncs, table freshness
+- **Turso (libSQL cloud)** — single source of truth; Node and the Python sync endpoints write, everything reads. Access via `@libsql/client` (Node) or `quant_engine/data/turso_client.py` (Python). Credentials in `.env` (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`). Legacy `data/portfolio.db` was retired 2026-04-18.
 
-Node proxies quant/ML/backtest requests to Python over HTTP. The Python engine never makes external API calls — it only reads from Turso.
+The Node sync orchestrator (`src/services/syncOrchestrator.js`) calls the Python sync endpoints over HTTP. The Python service fetches NSE data for those syncs and reads/writes Turso.
+
+**Retired 2026-12-14:** the directional scoring engine (factors, IC weights, The Sicilian), the Random Forest and meta-labeler models, strategies, the backtester, index analysis, signal quality, the sentiment pipeline and the signal queue / live-trading path were removed — no edge survived point-in-time tests and costs. Read `wiki/concepts/retired_engine_2026_12.md` before re-adding anything similar; files can be restored from commit `c14964b`.
 
 ### Node.js backend (`src/`)
 - `server.js` — Express app entry point
 - `routes/api.js` — All API endpoints
-- `services/` — External data fetching (RapidAPI primary, Alpha Vantage fallback)
+- `services/` — data fetching (Angel One primary for prices, intraday candles and OI; Alpha Vantage fallback; RapidAPI for fundamentals), the EOD sync orchestrator, fund service
 - `analysis/` — Technical indicators (RSI, MACD, Bollinger Bands), risk metrics (Beta, Sharpe, VaR), correlation matrix
-- `database/db.js` — SQLite schema and all query functions
+- `database/db.js` — Turso schema and all query functions
 - `config/portfolio.js` — 15 NSE stocks with quantities and buy prices; `config/settings.js` — indicator parameters
 
-### Python Quant Engine (`quant_engine/`)
+### Python data service (`quant_engine/`)
 - `main.py` — FastAPI app
-- `routers/` — `scores.py`, `backtest.py`, `sicilian.py`, `ml.py`, `index_analysis.py`
-- `factors/` — Individual scoring modules (momentum, mean_reversion, rsi, macd, volatility, volume, relative_strength) — each returns a score in [-1.0, +1.0]
-- `strategies/` — `sicilian_strategy.py` (linear composite, trend-following), `regime_adaptive_strategy.py` (extends Sicilian — switches between trend-following in BULL and mean-reversion in BEAR based on macro regime score), `markov_regime.py`, `mean_reversion_index.py`, `base.py`
-- `ml/trainer.py` + `ml/predictor.py` — Buy/Hold/Sell classifier
-- `data/loader.py` — Reads price history from SQLite; `data/market_regime_loader.py` — VIX/Nifty trend features
-- `data/nse_fetcher.py` — Direct NSE India VIX fetcher (session-based, auto-chunks >1yr ranges); `data/backfill_regime.py` — CLI to populate `market_regime` table from NSE CSV or RapidAPI
-
-### Multi-factor scoring
-8 factors scored independently, weighted into a composite score (range −100 to +100):
-- Momentum 25%, Mean Reversion 15%, RSI 15%, MACD 15%, Volatility 10%, Volume 10%, Relative Strength 10%, Bollinger 0% (computed but currently unweighted)
-- Signal thresholds: ≥40 = LONG, −40 to 40 = HOLD, ≤−40 = SHORT
-- `scores.py` exposes both `sicilian` and `regime_adaptive` strategies; regime_adaptive uses a macro regime score (VIX 35%, Nifty trend 25%, Markov 25%, FII flow 15%) to switch modes
+- `routers/data_sync.py` — `/api/sync/eod`, `/api/sync/vix`, `/api/sync/fii`, `/api/data/freshness`
+- `data/loader.py` — reads price history from Turso; `data/membership.py` — point-in-time index membership (also used by CATALAN)
+- `data/nse_fetcher.py` — Direct NSE India VIX fetcher (session-based, auto-chunks >1yr ranges); `data/backfill_*.py` — CLI backfills (VIX/regime, FII/DII, sector indices, delivery, bulk deals, earnings, bhavcopy, F&O OI, membership)
 
 ### Frontend (`public/`)
 - Vanilla JS SPA — no framework
-- `js/app.js` (~1500 lines) — all dashboard logic; `js/backtest.js` — backtest UI
+- `js/app.js` (~1250 lines) — dashboard logic; `js/fund.js` — fund page; `risk.html` — risk monitor (alerts only)
 - Charts via Chart.js
 
 ### Caching strategy
 Historical OHLCV data is cached in SQLite to minimize paid RapidAPI calls. Current quotes are derived from cached data; force-refresh triggers a new API call.
 
-## ML Model Notes
-
-- **TimeSeriesSplit CV must sort by date first** — sorting by stock before splitting causes data leakage (see `feedback_ml_cv_split.md`)
-- Market regime features (VIX, Nifty trend) are now live; retrain whenever regime features change
-- Model lives in `quant_engine/ml/`; training script is `trainer.py`
-- `RegimeAdaptiveStrategy` inherits all factor calculators from `SicilianStrategy` and only overrides `generate_signals()` — do not duplicate factor logic
-
 ## Key environment variables
 
 ```
-RAPIDAPI_KEY        # Required — Indian Stock Exchange API via RapidAPI
+RAPIDAPI_KEY        # Fundamentals — Indian Stock Exchange API via RapidAPI (_2/_3/_4 rotate)
 ALPHAVANTAGE_KEYS   # Optional fallback, comma-separated for rotation
 PORT                # Node server port (default 3000)
 ```
 
-## Live Trading Readiness
+## Live trading (retired)
 
-Full gap analysis and pre-live checklist: **`wiki/live_trading_checklist.md`**
-
-
-
+The signal queue and live-trading path were removed on 2026-12-14. `wiki/live_trading_checklist.md` is kept as history only.

@@ -106,6 +106,8 @@ Modest 5d/10d gain, no 20d gain. Linear composite still wins at every horizon.
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](retired_engine_2026_12.md).
+
 - **Storage**: `intraday_candles` table (Turso + local SQLite)
 - **Backfill script**: `scripts/backfill_intraday.js` — chunked, resumable (computes missing windows against existing DB range before fetching; rerunning fills gaps without touching existing rows)
 - **Feature builder**: `quant_engine/data/intraday_features.py`

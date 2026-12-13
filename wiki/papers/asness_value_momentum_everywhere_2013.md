@@ -76,6 +76,8 @@ The correlation pattern is consistent with liquidity spirals (Brunnermeier & Ped
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 - **Strategic implication**: Adding a **value factor** to the current multi-factor score would be the single highest-impact improvement. The −0.4 correlation means it would reduce drawdowns significantly.
 - **Possible value signals from available data**: P/E ratio, P/B ratio (from fundamental data if fetched), or price deviation from 52-week average (crude value proxy).
 - **`quant_engine/factors/`**: No value factor exists yet. This paper motivates creating `quant_engine/factors/value.py`.

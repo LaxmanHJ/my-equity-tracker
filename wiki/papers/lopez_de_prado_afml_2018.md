@@ -163,6 +163,8 @@ Convert binary signal → position size using:
 
 ## Project Usage
 
+> **2026-12-14:** some code this page refers to was removed with the directional engine (ML, scoring, strategies, backtester, research scripts, sentiment, signal queue). Those paths now live in git history at commit `c14964b`; the data layer (`quant_engine/data/`) was kept. See [retired_engine_2026_12.md](../concepts/retired_engine_2026_12.md).
+
 ### Already Implemented
 - **Triple-barrier concept**: Our `LONG/HOLD/SHORT` labels with ≥40/≤−40 thresholds are a simplified version (no stop-loss barrier, time is implicit).
 - **ML classifier** (`ml/trainer.py`): Trains on factor scores → Buy/Hold/Sell. The framework is correct; labels need upgrading to triple-barrier.

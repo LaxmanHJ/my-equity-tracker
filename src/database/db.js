@@ -582,35 +582,6 @@ export async function triggerAlert(id) {
 }
 
 // ═══════════════════════════════════════════════════════
-// Daily Reports CRUD
-// ═══════════════════════════════════════════════════════
-
-/**
- * Save daily report
- */
-export async function saveDailyReport(date, reportData) {
-  await db.execute({
-    sql: `INSERT OR REPLACE INTO daily_reports (date, report_data) VALUES (?, ?)`,
-    args: [date, JSON.stringify(reportData)]
-  });
-}
-
-/**
- * Get daily report
- */
-export async function getDailyReport(date) {
-  const result = await db.execute({
-    sql: `SELECT * FROM daily_reports WHERE date = ?`,
-    args: [date]
-  });
-  const row = result.rows[0] ?? null;
-  if (row) {
-    row.report_data = JSON.parse(row.report_data);
-  }
-  return row;
-}
-
-// ═══════════════════════════════════════════════════════
 // Fundamentals CRUD
 // ═══════════════════════════════════════════════════════
 
@@ -769,30 +740,6 @@ export async function getFundamentalsSyncDate() {
 }
 
 /**
- * Save news articles (replaces existing if headline matches)
- */
-export async function saveNews(symbol, newsItems) {
-  for (const item of newsItems) {
-    await db.execute({
-      sql: `INSERT OR REPLACE INTO stock_news (symbol, headline, news_date, url, source, thumbnail_url)
-            VALUES (?, ?, ?, ?, ?, ?)`,
-      args: nn(symbol, item.headline, item.news_date, item.url, item.source, item.thumbnail_url)
-    });
-  }
-}
-
-/**
- * Get news articles for a stock
- */
-export async function getNews(symbol, limit = 10) {
-  const result = await db.execute({
-    sql: `SELECT * FROM stock_news WHERE symbol = ? ORDER BY id DESC LIMIT ?`,
-    args: [symbol, limit]
-  });
-  return result.rows;
-}
-
-/**
  * Save analyst ratings
  */
 export async function saveAnalystRatings(symbol, data) {
@@ -917,88 +864,6 @@ export async function upsertFiiDii(date, fiiNet, diiNet) {
   });
 }
 
-/**
- * Upsert a batch of Sicilian signals into signals_log.
- * stocks: array of { symbol, signal, linear_signal, composite_score,
- *                    ml_confidence, meta_prob, meta_pass }
- *
- * meta_prob / meta_pass are only set when linear_signal == LONG (the
- * meta-labeler's training distribution); writes NULL otherwise. Persisting
- * them on every primary-BUY row, regardless of whether the live gate would
- * have kept the signal, is what lets the dashboard compute the meta track's
- * IC without selection bias.
- */
-export async function saveSignalsLog(stocks) {
-  const today = new Date().toISOString().slice(0, 10);
-  const recordedAt = new Date().toISOString();
-  for (const s of stocks) {
-    const metaPassInt = s.meta_pass === true ? 1 : s.meta_pass === false ? 0 : null;
-    await db.execute({
-      sql: `INSERT INTO signals_log (signal_date, symbol, signal, linear_signal, ml_verdict, composite_score, ml_confidence, meta_prob, meta_pass, recorded_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(signal_date, symbol) DO UPDATE SET
-              signal          = excluded.signal,
-              linear_signal   = excluded.linear_signal,
-              ml_verdict      = excluded.ml_verdict,
-              composite_score = excluded.composite_score,
-              ml_confidence   = excluded.ml_confidence,
-              meta_prob       = excluded.meta_prob,
-              meta_pass       = excluded.meta_pass,
-              recorded_at     = excluded.recorded_at`,
-      args: nn(today, s.symbol, s.signal, s.linear_signal ?? null, s.ml_verdict ?? null, s.composite_score ?? null, s.ml_confidence ?? null, s.meta_prob ?? null, metaPassInt, recordedAt)
-    });
-  }
-}
-
-/**
- * Return signal history for a symbol (or all symbols) with forward returns
- * at 1d, 5d, 10d, and 20d horizons.
- */
-export async function getSignalsHistory(symbol = null, limit = 90) {
-  const whereClause = symbol ? `WHERE sl.symbol = ?` : ``;
-  const args = symbol ? [symbol, limit] : [limit];
-
-  const result = await db.execute({
-    sql: `SELECT
-            sl.signal_date,
-            sl.symbol,
-            sl.signal,
-            sl.linear_signal,
-            sl.composite_score,
-            sl.ml_confidence,
-            sl.recorded_at,
-            entry.close  AS entry_price,
-            CASE WHEN entry.close IS NOT NULL AND exit1.close  IS NOT NULL
-              THEN ROUND((exit1.close  - entry.close) / entry.close * 100, 2) END AS forward_return_1d,
-            CASE WHEN entry.close IS NOT NULL AND exit5.close  IS NOT NULL
-              THEN ROUND((exit5.close  - entry.close) / entry.close * 100, 2) END AS forward_return_5d,
-            CASE WHEN entry.close IS NOT NULL AND exit10.close IS NOT NULL
-              THEN ROUND((exit10.close - entry.close) / entry.close * 100, 2) END AS forward_return_10d,
-            CASE WHEN entry.close IS NOT NULL AND exit20.close IS NOT NULL
-              THEN ROUND((exit20.close - entry.close) / entry.close * 100, 2) END AS forward_return_20d
-          FROM signals_log sl
-          LEFT JOIN price_history entry
-            ON entry.symbol = sl.symbol AND entry.date = sl.signal_date
-          LEFT JOIN price_history exit1
-            ON exit1.symbol = sl.symbol
-            AND exit1.date = (SELECT date FROM price_history WHERE symbol = sl.symbol AND date > sl.signal_date ORDER BY date ASC LIMIT 1 OFFSET 0)
-          LEFT JOIN price_history exit5
-            ON exit5.symbol = sl.symbol
-            AND exit5.date = (SELECT date FROM price_history WHERE symbol = sl.symbol AND date > sl.signal_date ORDER BY date ASC LIMIT 1 OFFSET 4)
-          LEFT JOIN price_history exit10
-            ON exit10.symbol = sl.symbol
-            AND exit10.date = (SELECT date FROM price_history WHERE symbol = sl.symbol AND date > sl.signal_date ORDER BY date ASC LIMIT 1 OFFSET 9)
-          LEFT JOIN price_history exit20
-            ON exit20.symbol = sl.symbol
-            AND exit20.date = (SELECT date FROM price_history WHERE symbol = sl.symbol AND date > sl.signal_date ORDER BY date ASC LIMIT 1 OFFSET 19)
-          ${whereClause}
-          ORDER BY sl.signal_date DESC
-          LIMIT ?`,
-    args
-  });
-  return result.rows;
-}
-
 // ═══════════════════════════════════════════════════════
 // Risk Alerts CRUD
 // ═══════════════════════════════════════════════════════
@@ -1041,63 +906,6 @@ export async function acknowledgeRiskAlert(id) {
     args: [id],
   });
   return result.rowsAffected;
-}
-
-// ═══════════════════════════════════════════════════════
-// Signal Queue CRUD (EOD → next-session execution)
-// ═══════════════════════════════════════════════════════
-
-export async function enqueueSignal({
-  signalDate, executeOn, symbol, signal, signalPrice, targetShares, compositeScore,
-  signalSource, mlConfidence,
-}) {
-  await db.execute({
-    sql: `INSERT OR REPLACE INTO signal_queue
-          (signal_date, execute_on, symbol, signal, signal_price, target_shares,
-           composite_score, signal_source, ml_confidence, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    args: nn(signalDate, executeOn, symbol, signal, signalPrice, targetShares,
-             compositeScore, signalSource, mlConfidence),
-  });
-}
-
-export async function getPendingSignals() {
-  const result = await db.execute(
-    `SELECT * FROM signal_queue WHERE status = 'pending' ORDER BY signal_date DESC, symbol ASC`
-  );
-  return result.rows;
-}
-
-export async function getSignalById(id) {
-  const result = await db.execute({ sql: `SELECT * FROM signal_queue WHERE id = ?`, args: [id] });
-  return result.rows[0] ?? null;
-}
-
-export async function getAllSignals(limit = 100) {
-  const result = await db.execute({
-    sql: `SELECT * FROM signal_queue ORDER BY created_at DESC LIMIT ?`,
-    args: [limit],
-  });
-  return result.rows;
-}
-
-export async function markSignalExecuted(id, { execPrice, orderId }) {
-  await db.execute({
-    sql: `UPDATE signal_queue
-          SET status = 'executed', executed_at = datetime('now'),
-              exec_price = ?, order_id = ?
-          WHERE id = ?`,
-    args: nn(execPrice, orderId, id),
-  });
-}
-
-export async function markSignalRejected(id, reason, status = 'rejected_risk') {
-  await db.execute({
-    sql: `UPDATE signal_queue
-          SET status = ?, reject_reason = ?
-          WHERE id = ?`,
-    args: nn(status, reason, id),
-  });
 }
 
 // ═══════════════════════════════════════════════════════
