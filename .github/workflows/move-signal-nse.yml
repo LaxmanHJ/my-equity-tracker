@@ -1,0 +1,98 @@
+# Move signal — NSE's daily delivery and deal files (M3).
+#
+# Saves NSE's delivery position (MTO_DDMMYYYY.DAT) and bulk and block deals
+# (bulk.csv, block.csv) for the holdings and the watchlist into Turso:
+# move_signal_delivery, move_signal_deals and move_signal_nse_files.
+#
+# WHY EVERY 2 HOURS: NSE posts a session's files by about 18:10 IST and
+# replaces the deal files after the next session, so they can be fetched for
+# about 22 hours. GitHub starts this repo's scheduled runs anywhere from under
+# an hour to about 22 hours late (Dec 2026), so no single daily time is safe.
+# The job asks NSE only for files not yet saved: most runs ask nothing, and NSE
+# sees about 3 requests a day. A missed delivery file is fetched by a later run
+# (it stays on NSE's archive); a deal file is not.
+#
+# NSE: plain files from nsearchives.nseindia.com, 3 s apart. A 403 or 429
+# fails the run (exit 2), and nothing is retried before the next run.
+#
+# The repo is public, so this job's log is too: --counts-only prints counts,
+# never a stock, because our stocks include the holdings.
+#
+# Pushing a change to this file starts one run, which also checks that NSE's
+# archive answers GitHub's machines (one small request). Scheduled runs skip
+# that check.
+#
+# Required repository secrets (already set; the calendar job uses them too):
+#   TURSO_DATABASE_URL, TURSO_AUTH_TOKEN
+#
+# Design: wiki/concepts/move_signal.md (M3). Code: move_signal/nse_daily.py.
+
+name: Move signal NSE files
+
+on:
+  schedule:
+    # Every 2 hours at :17 UTC (:47 IST), off the hour: GitHub delays
+    # top-of-the-hour schedules most (see catalan-forward-log.yml).
+    - cron: "17 */2 * * *"
+  push:
+    branches: [main]
+    paths: [".github/workflows/move-signal-nse.yml"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Fetch and print only; write nothing to Turso"
+        type: boolean
+        default: false
+
+concurrency:
+  group: move-signal-nse
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # explicit bash adds pipefail, so a failed run fails the step despite tee
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      # The same install as ci.yml's move_signal job and the calendar job.
+      - name: Install dependencies
+        run: python -m pip install -r catalan/requirements.txt
+
+      - name: Check that NSE's archive answers this machine
+        if: github.event_name != 'schedule'
+        run: |
+          curl -sS --fail --max-time 20 -o /dev/null -w "NSE archive: HTTP %{http_code}\n" \
+            -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36" \
+            https://nsearchives.nseindia.com/content/equities/block.csv
+
+      - name: Save NSE files not yet in Turso
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then MODE=--dry-run; else MODE=--live; fi
+          python -m move_signal.nse_daily "$MODE" --counts-only 2>&1 | tee "$RUNNER_TEMP/nse.txt"
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "### Move signal — NSE files"
+            echo '```'
+            cat "$RUNNER_TEMP/nse.txt" 2>/dev/null || echo "the fetch step produced no output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -7,6 +7,10 @@
 #
 #   move_signal/scheduled/install_mac.sh               # install, and run once now
 #   move_signal/scheduled/install_mac.sh --uninstall
+#
+# Not installed as of 2026-12-15: macOS doesn't let background jobs read
+# ~/Desktop, where the project lives, so the first run failed with "Operation
+# not permitted". The GitHub Action move-signal-nse.yml runs the job instead.
 set -eu
 LABEL="local.move-signal.nse-daily"
 HERE="$(cd "$(dirname "$0")" && pwd)"

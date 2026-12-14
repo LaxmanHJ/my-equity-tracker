@@ -188,6 +188,19 @@ def test_missing_or_misdated_files_are_not_recorded_and_are_tried_again():
     assert res["delivery"] == {"2026-12-14": "dated 2026-12-11"} and N.stored_sessions(conn, "delivery") == []
 
 
+def test_counts_only_output_never_names_a_stock():
+    stocks = {"AAA", "BBB", "CCC"}                      # CCC isn't in the file; AAA has a deal
+    shown = {}
+    for names in (True, False):
+        lines = []
+        N.run(live=True, conn=store.local(), now=EVENING, hol=HOL, symbols=stocks, names=names,
+              fetch=fake_fetch(evening_files()), out=lines.append)
+        shown[names] = "\n".join(lines)
+    assert "no EQ row for CCC" in shown[True] and "AAA: BUY 1,000" in shown[True]
+    assert not any(s in shown[False] for s in stocks)
+    assert "1 of our stocks have no EQ row" in shown[False] and "1 for our stocks" in shown[False]
+
+
 def test_a_refusal_stops_the_run_and_keeps_what_was_fetched():
     conn = store.local()
     fetch = fake_fetch({**evening_files(), BULK_URL: N.NSERefused("HTTP 403")})

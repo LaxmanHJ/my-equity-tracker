@@ -6,7 +6,9 @@ archive site (nsearchives.nseindia.com: no API and no warm-up page):
   - bulk.csv and block.csv, the latest session's deals. NSE replaces them each
     session and keeps no archive of them.
 On 14 Dec 2026 NSE posted the delivery file at 16:46 IST and the deal files at
-18:07 IST, so the job runs at about 20:00 IST.
+18:07 IST, so from 19:30 IST a session's files are expected. The GitHub Action
+move-signal-nse.yml runs this every 2 hours, because GitHub starts scheduled
+runs hours late; most runs find nothing missing and ask NSE for nothing.
 
 Only the holdings and the watchlist (60 stocks) are kept, in Turso:
 move_signal_delivery, move_signal_deals, and one row per file and session in
@@ -227,7 +229,10 @@ def stored_sessions(conn: Optional[store.Conn], kind: str) -> List[str]:
 
 def run(*, live: bool = False, conn: Optional[store.Conn] = None, now: Optional[datetime] = None,
         hol: Optional[sessions.Holidays] = None, symbols: Optional[Iterable[str]] = None,
-        fetch: Optional[Callable[[str], Fetched]] = None, out: Callable[[str], None] = print) -> Dict:
+        fetch: Optional[Callable[[str], Fetched]] = None, names: bool = True,
+        out: Callable[[str], None] = print) -> Dict:
+    """The evening job. names=False prints counts only, never a stock: the
+    GitHub Action's log is public, and our stocks include the holdings."""
     now = now or datetime.now(IST)
     hol = hol or sessions.load()
     symbols = _scope() if symbols is None else {s.upper() for s in symbols}
@@ -274,8 +279,9 @@ def run(*, live: bool = False, conn: Optional[store.Conn] = None, now: Optional[
             kept = [r for r in rows if r["symbol"] in symbols]
             missing = sorted(symbols - {r["symbol"] for r in kept})
             note = f"no {SERIES} row for {', '.join(missing)}" if missing else None
+            shown = note if names else f"{len(missing)} of our stocks have no {SERIES} row"
             out(f"  delivery {d}: {len(rows):,} {SERIES} rows in the file, {len(kept)} kept"
-                + (f"; {note}" if note else ""))
+                + (f"; {shown}" if missing else ""))
             delivery_rows += [(r["symbol"], day, r["traded_qty"], r["delivery_qty"], r["delivery_pct"],
                                NSE_SOURCE, stamp) for r in kept]
             file_rows.append(("delivery", day, stamp, len(rows), len(kept), note))
@@ -300,12 +306,12 @@ def run(*, live: bool = False, conn: Optional[store.Conn] = None, now: Optional[
                 summary["deals"][kind] = {day: 0}
                 continue
             if target.isoformat() not in by_day:
-                out(f"  {kind}: NSE's file is still for {max(by_day)}, not {target}")
+                out(f"  {kind}: NSE's file is for {', '.join(sorted(by_day))}, not {target}")
             summary["deals"][kind] = {}
             for day, xs in sorted(by_day.items()):
                 kept = [x for x in xs if x["symbol"] in symbols]
                 out(f"  {kind} {day}: {len(xs)} deals in the file, {len(kept)} for our stocks")
-                for x in kept:
+                for x in kept if names else ():
                     out(f"    {x['symbol']}: {x['side']} {x['quantity']:,} at {x['price']:,.2f} ({x['client_name']})")
                 deal_rows += [(day, x["symbol"], kind, x["client_name"], x["side"], x["quantity"], x["price"], stamp)
                               for x in kept]
@@ -447,6 +453,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     ap.add_argument("--seed", action="store_true", help="copy 20 sessions of delivery history from delivery_data")
     ap.add_argument("--flags", action="store_true", help="print one session's delivery and deal flags")
     ap.add_argument("--day", type=date.fromisoformat, help="the session for --flags; default: the latest with files")
+    ap.add_argument("--counts-only", action="store_true",
+                    help="print counts, never a stock (for the public GitHub log)")
     args = ap.parse_args(argv)
     live = args.live and not args.dry_run
     if args.seed:
@@ -454,7 +462,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     elif args.flags:
         day = args.day or files_session(datetime.now(IST), sessions.load())
         print_flags(flags(store.turso(), day, _scope()))
-    elif run(live=live).get("stopped"):
+    elif run(live=live, names=not args.counts_only).get("stopped"):
         raise SystemExit(2)
 
 

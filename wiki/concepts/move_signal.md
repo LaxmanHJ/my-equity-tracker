@@ -223,17 +223,20 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   python3 -m move_signal.nse_daily --flags [--day 2026-12-14]
   ```
 
-- **Schedule (owner, 12-15):** a launchd agent on the owner's Mac, `local.move-signal.nse-daily`. It runs at 20:00 every day (the Mac's local time, IST) and at login.
-  - Installed by `move_signal/scheduled/install_mac.sh`, which writes the plist with this checkout's paths, so the repo holds no personal path. `--uninstall` removes it.
-  - launchd runs a 20:00 missed during sleep as soon as the Mac wakes.
-  - `nse_daily.sh` retries a failure twice, 2 minutes apart; that is usually no network just after login or wake. It doesn't retry an NSE refusal (exit 2).
-  - Log: `~/Library/Logs/move_signal/nse_daily.log`, last 2,000 lines; launchd's own errors go to `launchd.log` beside it.
-  - **Blocked so far:** macOS's privacy protection stops background jobs from reading the Desktop folder, where the project lives. The first run failed before anything ran: bash couldn't read the script ("Operation not permitted", exit 126). The owner is choosing a fix: move the project out of Desktop, give `/bin/bash` Full Disk Access, or run the job on GitHub.
-  - M4 and M5 will hit the same block, since they also run in the background on the Mac.
-- **Why not GitHub's schedule:** editing the time doesn't help, because the delay changes. From GitHub's public run history, CATALAN's job set for 06:37 IST started late by these medians: Aug 0.7 h, Sep 4.8, Oct 7.8, Nov 7.0, Dec 13.3.
+- **Schedule (owner, 12-15): GitHub, every 2 hours.** `.github/workflows/move-signal-nse.yml` runs at :17 UTC (:47 IST) every 2 hours with `--live --counts-only`.
+  - The log is public, so it prints counts and never a stock: our stocks include the holdings.
+  - Most runs find nothing missing and ask NSE for nothing, so NSE sees about 3 requests a day.
+  - A 403 or 429 fails the run, and nothing is retried before the next one.
+  - Pushing a change to the workflow file starts one run. That run also checks, with one small request, that NSE's archive answers GitHub's machines.
+- **Why every 2 hours, not one daily time:** editing the time doesn't help, because the delay changes. From GitHub's public run history, CATALAN's job set for 06:37 IST started late by these medians: Aug 0.7 h, Sep 4.8, Oct 7.8, Nov 7.0, Dec 13.3.
   - In the two weeks to 14 Dec it ranged from 0.8 to 21.6 h late, and 3 Dec had no run.
   - Moving that job earlier and off the hour on 29 Sep didn't help.
-  - GitHub could still work if the job ran every 2 hours and skipped what's saved, but not with one daily run.
+  - A session's deal files can be fetched for about 22 hours, so several 2-hourly runs land in each window even when GitHub is hours late.
+- **The Mac, tried first:** a launchd agent, set up by `move_signal/scheduled/install_mac.sh`.
+  - It ran at 20:00 every day and at login; `nse_daily.sh` retried twice and logged to `~/Library/Logs/move_signal/`.
+  - macOS's privacy protection stops background jobs from reading the Desktop folder, where the project lives. The first run failed before anything ran ("Operation not permitted", exit 126).
+  - The owner chose GitHub instead, so the agent was removed.
+  - The scripts stay for M4 and M5, which run in the background on the Mac and will hit the same block. Those need the project moved out of Desktop, or Full Disk Access for `/bin/bash`.
 - **Not yet:** the Angel One flags; the one call that returns every flag for every stock in under 60 seconds (M3's acceptance test).
 
 ## M5 design notes (2026-12-15)
@@ -423,6 +426,9 @@ What this means in practice, at a 12.9% base rate:
 - **2026-12-15, schedule:** the owner asked why GitHub's times can't simply be edited (the delay changes; numbers in the M3 section), then for options other than GitHub. They chose the Mac and asked to push.
   - Installed the launchd agent with `move_signal/scheduled/`.
   - Its first run was blocked by macOS's Desktop protection, before anything ran (M3 section).
+- **2026-12-15, GitHub instead:** the owner chose GitHub every 2 hours over moving the project or Full Disk Access for bash.
+  - Added `move-signal-nse.yml`, and `--counts-only` with 1 test.
+  - Removed the Mac agent; its scripts stay.
 - **Open:**
   1. The owner hand-checks 50 v2 rows: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
@@ -433,6 +439,6 @@ What this means in practice, at a 12.9% base rate:
      - run pass test part 2 after the January–February season;
      - check M1 on results filings then.
   4. M3–M6.
-     - M3's NSE files: the Mac's launchd agent is installed, but macOS blocks it while the project is in the Desktop folder. The owner chooses: move the project, give `/bin/bash` Full Disk Access, or use GitHub every 2 hours.
+     - M3's NSE files: check the first GitHub runs. Does NSE answer GitHub's machines? After a week, does `move_signal_nse_files` hold all three files for every session?
      - Then the Angel One flags (relative volume by time of day, OI buildup, opening gap), and the one call that returns every flag.
   5. Finish scoring the practice run's filings: batches at 00:05 IST on 12-16 and 12-17 (300, then 170), or by hand with `python3 -m move_signal.materiality --since 2026-10-23 --until 2026-12-11 --no-universe --live`. The daily cap and the cache stop anything being scored twice.
