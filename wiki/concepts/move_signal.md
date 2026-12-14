@@ -20,7 +20,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 | M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Built 12-14 (below). Pass test part 1 passed: the calendar listed 487 of last season's 488 NIFTY 500 results (99.8%). Part 2, the notice period, is measured live in the January–February 2027 season. The daily fetch runs as a GitHub Action from 12-15. |
 | M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started. Data is fetched when needed, not synced daily (owner, 12-15): Angel One for prices, volume and OI. Delivery % and bulk/block deals have no Angel One source (see Open). |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
-| M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. |
+| M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. Design notes agreed 12-15 (below): a 09:12 opening-gap update and "already moved" context. |
 | M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Thresholds drafted 12-15, before any results were looked at, waiting for the owner's approval (section below). Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
 
 ## M1 — size score for each filing
@@ -173,9 +173,28 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - The old file stays as a gitignored backup.
 - **Shared code touched:** `quant_engine/data/turso_client.py` `execute()` now raises `RuntimeError` with Turso's message on a failed statement (it raised `KeyError: 'response'`). `src/database/db.js` now exports `db`.
 
+## M5 design notes (2026-12-15)
+
+Not built yet. Agreed with the owner on 2026-12-15, after they asked how the list deals with news that is already priced in before they can trade. These notes refine the plan's M5.
+
+- **Opening-gap update, about 09:12 IST.** NSE's pre-open auction takes orders from 09:00 to 09:08 and sets the opening price by about 09:12; normal trading starts at 09:15.
+  - Once the opening price is set, send a short follow-up for each stock on that morning's list: the gap in %, and as a multiple of the stock's usual daily move (σ60). For example: "opens +3.1%, 2.4× its usual day".
+  - The owner sees how much is already priced in before they can trade.
+  - It takes one or two quote calls through Angel One's `fetchQuotes` (50 stocks a call). When building it, check that the quote shows the auction's opening price by then.
+  - Context only: it adds no flag and changes no points, so the scorecard doesn't judge it.
+- **"Already moved" context.**
+  - Next to each flag on the list, show the previous session's move, in % and as a multiple of the usual daily move. On an alert, show the move so far that day.
+  - This catches news that leaked, or was expected, before the filing.
+  - Context only, like the gap update.
+- **Results soon stays on through the session after the results meeting.** Results often come out after the close, so the big move comes in the next session. A reason that stopped at the meeting day would fail the scorecard for the wrong reason. Settle this before the window starts.
+- **No direction.** Whether a move carries on or reverses after the open is a question about direction, and neither the list nor the scorecard answers it.
+  - The project's own tests found that NSE's largest one-day moves tend to carry on rather than reverse ([short_horizon_reversal.md](short_horizon_reversal.md)). Drift after results had the expected shape but missed its pre-set bar, and more data weakened it ([pead.md](pead.md)).
+  - No trading rule in either direction has passed its tests: costs or the pass mark stopped each one.
+  - Each flagged stock's open and close are stored, so the data exists if the owner ever reopens that question.
+
 ## M6 thresholds
 
-**DRAFT of 2026-12-15, waiting for the owner's approval.** Written before any flag has been compared with a price move. The base rate and the power figures below come from NIFTY 50 prices up to 22 Oct 2026, with no flags involved. Once approved, nothing here changes except by a dated amendment at the end of this section.
+**DRAFT of 2026-12-15, waiting for the owner's approval.** The after-the-open score was added the same day, at the owner's request. Written before any flag has been compared with a price move. The base rate and the power figures below come from NIFTY 50 prices up to 22 Oct 2026, with no flags involved. Once approved, nothing here changes except by a dated amendment at the end of this section.
 
 **What is judged**
 - Every flag the list sends: one reason for one stock, on the morning list or in an alert. A stock with two reasons on one day counts once for each reason, and once in the "any reason" row.
@@ -194,6 +213,10 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
 **Which session a flag is judged on**
 - **Morning list for session D:** judged on D's move. It counts only if it was sent by 09:00 IST, before the pre-open. A later list is kept but not judged.
 - **Alert during session D:** judged on the rest of D, from the end of the 15-minute candle in which it was sent to the close. That stretch is a big move if it is at least 1.5 × σ60 × √(minutes left ÷ 375). Alerts sent after 15:00 aren't judged.
+- **After the open (morning list only):** each flag is also scored on D's open-to-close move, oc = close(D) ÷ open(D) − 1.
+  - The open is the price set by NSE's pre-open auction, so it already includes overnight news. This score shows whether anything was left to see after 09:15.
+  - The move is big if |oc| ≥ 1.5 × the sample standard deviation of the stock's 60 open-to-close returns before D. It is compared with the stocks without the reason, as the main score is.
+  - Alerts don't need it: they are already scored only from after the alert.
 
 **Base rate: the same day, not an average**
 - From January 2025 to October 2026, 12.9% of stock-days in today's NIFTY 50 were big moves (2,875 of 22,289).
@@ -213,19 +236,22 @@ What this means in practice, at a 12.9% base rate:
 - **A useless reason passes** about 3% of the time. With 6–8 reasons, that's about a 1-in-5 chance that one passes by luck. So the same rule runs again after every further 40 sessions, and a reason that fails then is dropped.
 - **Too few flags:** a reason with fewer than 30 flags at session 40 is judged once more at session 80. If it is still under 30, it is dropped as too rare to matter.
 - **The whole list:** the "any reason" row says, by the same rule, whether the list as a whole beats the base rate.
+- **After the open:** the same three-part rule is applied to the after-the-open score, but it doesn't decide keep or drop.
+  - A kept reason that passes it is labelled "still moves after the open".
+  - One that fails is labelled "priced in at the open": its move is usually done by 09:15.
 - **Points:** hit rates for 1, 2, and 3 or more points are reported, but they decide nothing.
 
 **The window**
 - **Start:** the first session whose list is sent by 09:00 IST from the Mac job, after this draft is approved and the pilot has run. The aim is early January 2027, so the 40 sessions cover the January–February results season.
 - **Missed sessions:** a session without a list sent by 09:00 doesn't count, and its alerts aren't judged. The window runs until 40 sessions count.
-- **Frozen during the window:** the reasons and their settings, the points, M1's prompt and model, the big-move definition and this rule.
+- **Frozen during the window:** the reasons and their settings, the points, M1's prompt and model, both big-move definitions and this rule.
   - A bug fix is allowed. It is logged below with its date, and the affected reason's count starts again from the fix.
   - Flags are judged as they were sent and never recomputed.
 - **Reports:** the nightly report shows the running numbers, but nothing is kept or dropped before session 40.
 
 **Logging**, in Turso:
 - `move_signal_flags`: each flag as sent, with the session, the time sent, the stock, the reasons and the points. Alerts also record the 15-minute candle used.
-- `move_signal_outcomes`: one row per watchlist stock per session, with the two closes, σ60, the return, and whether it was a big move or why it was left out.
+- `move_signal_outcomes`: one row per watchlist stock per session. It holds the open and the two closes, both standard deviations and both returns, and whether each was a big move or why the day was left out.
 
 **Pilot (exploratory; it decides nothing)**
 - Before the window, the same scoring runs on late October to mid-December. It covers only the reasons that can be rebuilt as they would have looked at the time:
@@ -317,6 +343,9 @@ What this means in practice, at a 12.9% base rate:
 - **2026-12-15, later:** at the owner's request, pushed the watchlist commit to `main` (b3c1dfa; CI green), and drafted the M6 thresholds.
   - Two read-only checks set the numbers: today's NIFTY 50 big-move rate from `price_history`, and a dry-run count of the pilot's filings. No flag has been joined to a return.
   - Stored prices look adjusted for past corporate actions: no jump at HDFC Bank's 2025 bonus or Bajaj Finance's 2025 split. CATALAN's store has every company's "Record Date" filings (384 since September), which the draft uses to leave out ex-dates.
+- **2026-12-15, after that:** the owner asked how the list deals with news that is already priced in before they can trade, with mean reversion in mind. Agreed and written up:
+  - an after-the-open score in the M6 draft, which labels reasons but doesn't decide keep or drop;
+  - for M5, a 09:12 opening-gap update and "already moved" context (M5 design notes).
 - **Open:**
   1. The owner hand-checks 50 v2 rows: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
