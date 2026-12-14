@@ -286,6 +286,53 @@ def test_insert_many_chunks_and_upserts():
     assert (r["purpose"], r["fetched_at"], r["last_seen_at"]) == ("Financial Results/Dividend", "t0", "t1")
 
 
+class _Flaky:
+    """A connection whose first `fails` statements raise `exc` (as Turso's HTTP client does)."""
+
+    def __init__(self, inner, fails, exc):
+        self.inner, self.fails, self.exc = inner, fails, exc
+
+    def execute(self, sql, params=()):
+        if self.fails:
+            self.fails -= 1
+            raise self.exc
+        return self.inner.execute(sql, params)
+
+    def commit(self):
+        self.inner.commit()
+
+
+def test_writes_retry_a_dropped_connection_but_not_an_sql_error():
+    requests = pytest.importorskip("requests")
+    conn = store.local()
+    dropped = requests.exceptions.ConnectionError("Remote end closed connection without response")
+    sql = f"INSERT OR IGNORE INTO {store.PROMPTS} (prompt_hash, version) VALUES (?, ?)"
+
+    pauses = []
+    store.write(_Flaky(conn, 2, dropped), sql, ["h1", "v9"], sleep=pauses.append)
+    assert store.count(conn, store.PROMPTS) == 1 and pauses == [2.0, 4.0]
+
+    with pytest.raises(requests.exceptions.ConnectionError):          # gives up after 3 attempts
+        store.write(_Flaky(conn, 3, dropped), sql, ["h2", "v9"], sleep=lambda s: None)
+
+    pauses = []
+    with pytest.raises(sqlite3.OperationalError):                     # an SQL error is not retried
+        store.write(_Flaky(conn, 1, sqlite3.OperationalError("no such table")), sql, ["h3", "v9"],
+                    sleep=pauses.append)
+    assert pauses == [] and store.count(conn, store.PROMPTS) == 1
+
+
+def test_a_scored_row_survives_a_dropped_connection(monkeypatch):
+    requests = pytest.importorskip("requests")
+    monkeypatch.setattr(store, "RETRY_PAUSE_SECONDS", 0.0)
+    conn = store.local()
+    rec = {c: None for c in store.RESULT_COLS}
+    rec.update(symbol="ABC", seq_id="1", prompt_hash="h", model_id="m", announced_at="2026-12-11T10:00:00",
+               scope=["watchlist"], input_kind="pdf", checks=[], run_id="r", scored_at_ist="2026-12-15T01:00:00")
+    store.save_result(_Flaky(conn, 1, requests.exceptions.ConnectionError("dropped")), rec)
+    assert store.count(conn, store.MATERIALITY) == 1
+
+
 def test_recheck_fills_details_missing_from_older_rows(cat_conn, ms_conn):
     M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
           generate=fake_generate(), now=NOW, out=quiet)

@@ -173,6 +173,41 @@ def local(path: Union[str, Path] = ":memory:") -> sqlite3.Connection:
     return conn
 
 
+WRITE_ATTEMPTS = 3
+RETRY_PAUSE_SECONDS = 2.0
+
+
+def _transient(exc: BaseException) -> bool:
+    """A dropped or timed-out HTTP request to Turso, as opposed to an SQL error."""
+    try:
+        import requests
+    except ImportError:                                  # pragma: no cover
+        return False
+    return isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
+
+
+def write(conn: Conn, sql: str, params: Sequence = (), *,
+          sleep: Optional[Callable[[float], None]] = None) -> None:
+    """Run one write, retrying when the connection drops.
+
+    Turso's HTTP endpoint sometimes closes a connection without answering
+    (2026-12-15: a scoring run crashed that way after a paid model call). Every
+    write in this module is an INSERT OR IGNORE, an upsert, or a REPLACE of a
+    run's own row, so sending a statement twice can't duplicate anything, even
+    if the first attempt had in fact gone through. SQL errors are not retried."""
+    import time
+    pause = time.sleep if sleep is None else sleep
+    for attempt in range(1, WRITE_ATTEMPTS + 1):
+        try:
+            conn.execute(sql, list(params))
+            conn.commit()
+            return
+        except Exception as exc:                         # noqa: BLE001
+            if attempt == WRITE_ATTEMPTS or not _transient(exc):
+                raise
+            pause(RETRY_PAUSE_SECONDS * attempt)
+
+
 def insert_many(conn: Conn, table: str, cols: Sequence[str], rows: Sequence[Sequence],
                 *, chunk: Optional[int] = None, on_conflict: Optional[str] = None) -> int:
     """Multi-row INSERT OR IGNORE (or an upsert, given on_conflict), in chunks
@@ -186,16 +221,14 @@ def insert_many(conn: Conn, table: str, cols: Sequence[str], rows: Sequence[Sequ
     for i in range(0, len(rows), per):
         part = rows[i: i + per]
         sql = f"{verb} INTO {table} ({', '.join(cols)}) VALUES {', '.join([one] * len(part))}"
-        conn.execute(sql + (f" {on_conflict}" if on_conflict else ""), [v for r in part for v in r])
-    conn.commit()
+        write(conn, sql + (f" {on_conflict}" if on_conflict else ""), [v for r in part for v in r])
     return len(rows)
 
 
 # ── M1 results ───────────────────────────────────────────────────────────────
 
 def label_prompt(conn: Conn, prompt_hash: str, version: str) -> None:
-    conn.execute(f"INSERT OR IGNORE INTO {PROMPTS} (prompt_hash, version) VALUES (?, ?)", [prompt_hash, version])
-    conn.commit()
+    write(conn, f"INSERT OR IGNORE INTO {PROMPTS} (prompt_hash, version) VALUES (?, ?)", [prompt_hash, version])
 
 
 def scored_keys(conn: Optional[Conn], prompt_hash: str, model_id: str) -> Set[Tuple[str, str]]:
@@ -219,18 +252,16 @@ def save_result(conn: Conn, rec: Dict) -> None:
     rec = dict(rec)
     rec["scope"] = json.dumps(list(rec.get("scope") or []))
     rec["checks"] = json.dumps(list(rec.get("checks") or []))
-    conn.execute(f"INSERT OR IGNORE INTO {MATERIALITY} ({', '.join(RESULT_COLS)}) "
-                 f"VALUES ({', '.join('?' * len(RESULT_COLS))})",
-                 [rec.get(c) for c in RESULT_COLS])
-    conn.commit()
+    write(conn, f"INSERT OR IGNORE INTO {MATERIALITY} ({', '.join(RESULT_COLS)}) "
+                f"VALUES ({', '.join('?' * len(RESULT_COLS))})",
+          [rec.get(c) for c in RESULT_COLS])
 
 
 def save_run(conn: Conn, run: Dict) -> None:
     # REPLACE is safe here: one run writes its own row, and every column.
-    conn.execute(f"INSERT OR REPLACE INTO {RUNS} ({', '.join(RUN_COLS)}) "
-                 f"VALUES ({', '.join('?' * len(RUN_COLS))})",
-                 [run.get(c) for c in RUN_COLS])
-    conn.commit()
+    write(conn, f"INSERT OR REPLACE INTO {RUNS} ({', '.join(RUN_COLS)}) "
+                f"VALUES ({', '.join('?' * len(RUN_COLS))})",
+          [run.get(c) for c in RUN_COLS])
 
 
 def scored(conn: Conn, prompt_hash: str, model_id: str, since_iso: str, before_iso: str) -> List[Dict]:
