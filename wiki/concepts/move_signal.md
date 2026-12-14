@@ -21,7 +21,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 | M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started. Data is fetched when needed, not synced daily (owner, 12-15): Angel One for prices, volume and OI. Delivery % and bulk/block deals have no Angel One source (see Open). |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
 | M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. |
-| M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Not started. The thresholds go in this page **before** any results are looked at. Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
+| M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Thresholds drafted 12-15, before any results were looked at, waiting for the owner's approval (section below). Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
 
 ## M1 — size score for each filing
 
@@ -175,7 +175,68 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
 
 ## M6 thresholds
 
-*Write these before looking at any M1–M5 results.* Not written yet.
+**DRAFT of 2026-12-15, waiting for the owner's approval.** Written before any flag has been compared with a price move. The base rate and the power figures below come from NIFTY 50 prices up to 22 Oct 2026, with no flags involved. Once approved, nothing here changes except by a dated amendment at the end of this section.
+
+**What is judged**
+- Every flag the list sends: one reason for one stock, on the morning list or in an alert. A stock with two reasons on one day counts once for each reason, and once in the "any reason" row.
+- Holdings and watchlist stocks only (60 today). Each day is judged against that day's holdings and watchlist, so the watchlist can change.
+  - NIFTY 500 stocks outside the watchlist aren't judged. Proposed: the list leaves them out during the window.
+- Size only. Direction is never judged, and the list never says up or down.
+
+**Big move**, the plan's definition made exact
+- Session D's return is r = close(D) ÷ close(D−1) − 1, from Angel One's daily candles, fetched after the close. The closes used are stored with the outcome, so later data revisions don't change it.
+- σ60 is the sample standard deviation of the stock's 60 daily returns before D, not including D. A stock with fewer than 61 earlier closes isn't judged.
+- A big move is |r| ≥ 1.5 × σ60.
+- Left out: any stock-day that is a record date for a dividend, bonus, split, rights issue or demerger. Under T+1 settlement the record date is the ex-date. The dates come from the stock's "Record Date" filings in CATALAN's store.
+  - After a bonus, split, rights issue or demerger, the next 60 sessions are left out too, if the fetched prices show the jump.
+- Any |r| of 20% or more is held for a hand check before it counts. In today's NIFTY 50 there was one such day from September 2024 to October 2026, a real move: Adani Enterprises, −22.6% on 21 Nov 2024.
+
+**Which session a flag is judged on**
+- **Morning list for session D:** judged on D's move. It counts only if it was sent by 09:00 IST, before the pre-open. A later list is kept but not judged.
+- **Alert during session D:** judged on the rest of D, from the end of the 15-minute candle in which it was sent to the close. That stretch is a big move if it is at least 1.5 × σ60 × √(minutes left ÷ 375). Alerts sent after 15:00 aren't judged.
+
+**Base rate: the same day, not an average**
+- From January 2025 to October 2026, 12.9% of stock-days in today's NIFTY 50 were big moves (2,875 of 22,289).
+- The share swings from day to day: 10% on the median day, 2% at the 10th percentile, 28% at the 90th, and 84% at the most.
+- So each flag is compared with the watchlist stocks that didn't have that reason that same day: the share of them that made a big move. For an alert, that share covers the same stretch of the day.
+- A reason's expected hits are the sum of those shares over its flags. This stops a reason looking good only because its flags fall on busy days. Using only the stocks without the reason stops a reason that flags many stocks at once, as results-soon will in season, from being compared with itself.
+- A day with outcomes for fewer than 40 watchlist stocks isn't judged, and neither are a reason's flags on a day when fewer than 20 watchlist stocks lack that reason.
+
+**The rule: keep a reason only if it is clearly above the base rate.** After 40 judged sessions, a reason stays on the list only if all three hold:
+1. it has at least 30 judged flags;
+2. its hits are at least 1.5 × its expected hits;
+3. a one-sided exact test, with each flag at its own day's rate, puts the chance of that many hits from a useless reason under 5%.
+
+What this means in practice, at a 12.9% base rate:
+- **Hits needed:** 8 of 30 flags (27%), or 20 of 100 (20%).
+- **A real effect passes:** a true 2× lift passes about half the time with 30 flags and 93% of the time with 100. A true 1.5× lift passes about half the time with 100 flags or more.
+- **A useless reason passes** about 3% of the time. With 6–8 reasons, that's about a 1-in-5 chance that one passes by luck. So the same rule runs again after every further 40 sessions, and a reason that fails then is dropped.
+- **Too few flags:** a reason with fewer than 30 flags at session 40 is judged once more at session 80. If it is still under 30, it is dropped as too rare to matter.
+- **The whole list:** the "any reason" row says, by the same rule, whether the list as a whole beats the base rate.
+- **Points:** hit rates for 1, 2, and 3 or more points are reported, but they decide nothing.
+
+**The window**
+- **Start:** the first session whose list is sent by 09:00 IST from the Mac job, after this draft is approved and the pilot has run. The aim is early January 2027, so the 40 sessions cover the January–February results season.
+- **Missed sessions:** a session without a list sent by 09:00 doesn't count, and its alerts aren't judged. The window runs until 40 sessions count.
+- **Frozen during the window:** the reasons and their settings, the points, M1's prompt and model, the big-move definition and this rule.
+  - A bug fix is allowed. It is logged below with its date, and the affected reason's count starts again from the fix.
+  - Flags are judged as they were sent and never recomputed.
+- **Reports:** the nightly report shows the running numbers, but nothing is kept or dropped before session 40.
+
+**Logging**, in Turso:
+- `move_signal_flags`: each flag as sent, with the session, the time sent, the stock, the reasons and the points. Alerts also record the 15-minute candle used.
+- `move_signal_outcomes`: one row per watchlist stock per session, with the two closes, σ60, the return, and whether it was a big move or why it was left out.
+
+**Pilot (exploratory; it decides nothing)**
+- Before the window, the same scoring runs on late October to mid-December. It covers only the reasons that can be rebuilt as they would have looked at the time:
+  - relative volume, from Angel One daily volume;
+  - bulk and block deals, from `bulk_block_deals` (to 11 Dec);
+  - high-size filings, once those days are scored. A dry run found 702 filings for the 60 stocks from 23 Oct to 11 Dec, 33 already scored: about $0.47 and three days of the daily cap. Ask the owner first.
+- Results-soon in the pilot uses the calendar fetched on 14 Dec, which knows the final dates, so its number is optimistic.
+- OI and delivery are left out, because their history has gaps.
+- Reasons and points may still change after the pilot, until the window starts. Changes are logged.
+
+**Amendments:** none yet.
 
 ## Project Usage
 
@@ -253,6 +314,9 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - M0 is off move_signal's path (see Milestones).
   - No NIFTY 500 price backfill and no daily market-data sync. move_signal fetches what it needs when it needs it: Angel One daily and 15-minute candles, quotes and OI buildup. It stores only its own flags and their outcomes. The failed 12 Dec EOD sync is not being looked into.
   - The watchlist is the NIFTY 50 for now (see Definitions).
+- **2026-12-15, later:** at the owner's request, pushed the watchlist commit to `main` (b3c1dfa; CI green), and drafted the M6 thresholds.
+  - Two read-only checks set the numbers: today's NIFTY 50 big-move rate from `price_history`, and a dry-run count of the pilot's filings. No flag has been joined to a return.
+  - Stored prices look adjusted for past corporate actions: no jump at HDFC Bank's 2025 bonus or Bajaj Finance's 2025 split. CATALAN's store has every company's "Record Date" filings (384 since September), which the draft uses to leave out ex-dates.
 - **Open:**
   1. The owner hand-checks 50 v2 rows: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
@@ -263,4 +327,4 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
      - run pass test part 2 after the January–February season;
      - check M1 on results filings then.
   4. M3–M6. Before M3: delivery % and bulk/block deals come only from NSE's daily files, and the plan allows only NSE's announcements and calendar endpoints. Ask the owner whether to fetch those files (one or two a day) or drop the two flags.
-  5. Put the watchlist on `main`, asking the owner first, so the daily calendar job tags with it.
+  5. The owner approves or changes the M6 thresholds draft.
