@@ -8,18 +8,20 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 
 - **Big move:** the next session's absolute close-to-close return is at least 1.5 × the stock's standard deviation of daily returns over the previous 60 sessions.
 - **Scope:** your holdings (`src/config/portfolio.js`), `move_signal/watchlist.json`, and the NIFTY 500. The NIFTY 500 list is CATALAN's frozen 2026-10-18 list.
+  - The watchlist is the NIFTY 50 since 2026-12-15, at the owner's request, for now: NSE Indices' list dated 2026-12-14. With the holdings that makes 60 stocks, because 5 holdings are in the NIFTY 50.
+  - TRENT is outside CATALAN's list, which excludes it, so it is in scope only through the watchlist. CATALAN fetches PDF text only for its own list, so TRENT's filings are scored on headlines until M4 fetches PDFs itself.
 
 ## Milestones
 
-| | What | Status (2026-12-14) |
+| | What | Status (2026-12-15) |
 |---|---|---|
-| M0 | Get CATALAN scoring running again | Cause found: the `GEMINI_API_KEY` repo secret was never added. The owner added it on 12-14 and the first run is scoring. The backlog of about 13,300 calls is draining on the free tier, newest first. |
-| M1 | Size score for each filing | First live run done 12-14 (200 filings, $0.13). Orders, M&A and exits mostly high; procedural rows 90% low, right at the bar. Prompt v2 proposed (below), then the owner's hand check. |
+| M0 | Get CATALAN scoring running again | Cause found: the `GEMINI_API_KEY` repo secret was never added. The owner added it on 12-14, and the backlog of about 13,300 calls is draining on the free tier, newest first. **Off move_signal's path (owner, 12-15):** M1 has its own key, prompt and results. move_signal uses CATALAN's filing collection, never its scores. |
+| M1 | Size score for each filing | v1 on 12-14 (200 filings, $0.13): procedural rows 89.5% low. Prompt v2 on 200 other filings, 12-14 and 12-15 ($0.14): 88.5% by my reading, events mostly high. Waiting for the owner's hand check of 50 rows. |
 | M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Built 12-14 (below). Pass test part 1 passed: the calendar listed 487 of last season's 488 NIFTY 500 results (99.8%). Part 2, the notice period, is measured live in the January–February 2027 season. The daily fetch runs as a GitHub Action from 12-15. |
-| M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started |
+| M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started. Data is fetched when needed, not synced daily (owner, 12-15): Angel One for prices, volume and OI. Delivery % and bulk/block deals have no Angel One source (see Open). |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
 | M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. |
-| M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Not started. The thresholds go in this page **before** any results are looked at. |
+| M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Not started. The thresholds go in this page **before** any results are looked at. Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
 
 ## M1 — size score for each filing
 
@@ -101,13 +103,14 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
      - Without the quarter-end filter it is 487 of 489. The extra miss is Star Health's 20 Oct filing for the June quarter, a late refiling rather than a results day.
      - **Caveat:** this reads the calendar as it stands now, so a meeting that moved shows its final date. Part 2 measures what was known in advance.
   2. **Notice, live:** in the January–February 2027 season, at least 90% of NIFTY 500 results must have their meeting first seen at least 2 days before the broadcast. This needs the daily fetch running from now on. Check with `--check-lead --from 2027-01-01 --to 2027-02-28`.
-- **Daily job:** `.github/workflows/move-signal-calendar.yml` runs `python -m move_signal.results_calendar --live` every day at 00:23 UTC (05:53 IST), weekends included.
+- **Daily job:** `.github/workflows/move-signal-calendar.yml` runs `python -m move_signal.results_calendar --live` once a day. It is scheduled for 00:23 UTC (05:53 IST), weekends included.
   - It runs from `main` with the existing Turso repo secrets, so it doesn't depend on the Mac.
-  - The time is off the hour because GitHub delays top-of-the-hour schedules most. It falls after the previous day's filings and before the 08:45 IST morning list.
+  - The time is off the hour because GitHub delays top-of-the-hour schedules most. Even so, GitHub has been starting this repo's scheduled jobs 11–15 hours late: CATALAN's 06:37 IST job started between 17:19 and 21:49 IST on 8–14 Dec. So expect this one in the evening. That is fine for meetings announced days ahead, but nothing time-critical should rely on a GitHub schedule.
+  - It reads the holdings and the watchlist from `main`, so a watchlist change reaches the calendar's tags only once it is on `main`.
   - The repo is public, so the job's log is too. It prints counts only, never which stocks are holdings.
   - To run it by hand: GitHub → Actions → "Move signal results calendar" → Run workflow. A "dry run" box fetches and prints without writing.
   - A 403 or 429 from NSE fails the run, with no retry.
-  - Added 2026-12-14 at the owner's request. The first scheduled run is 2026-12-15 at 05:53 IST.
+  - Added 2026-12-14 at the owner's request; first scheduled for 2026-12-15.
 - **NSE politeness:**
   - one event-calendar request per run, through CATALAN's NSE session;
   - a 403 or 429 stops the run with no retry;
@@ -237,8 +240,21 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - Pass test part 1: 487 of 488 = 99.8%, pass (details in the M2 section).
 - **2026-12-14, later:** at the owner's request, added the daily GitHub Action (`move-signal-calendar.yml`) and pushed `move-signal` to `main`.
   - It was checked on a clean copy of the commit, with no `.env` and Turso settings from the environment only: the move_signal tests pass, and the daily command reads holdings, watchlist, the NIFTY 500 list and Turso.
+- **2026-12-15, prompt v2 validated.** The second 100 filings ran at 00:05 IST: 100 of 100, 0 failed, $0.071.
+  - All 200 (12-04 to 12-07): high 37, medium 53, low 110. $0.140, or $0.070 per 100 filings. Checks: 12 `quote_edited`, 3 `reason_over_20_words`, 1 `quote_not_in_text`.
+  - **My reading, before the owner's hand check:**
+    - Procedural rows: 85 of 96 low (88.5%), just under the 90% bar again (v1: 89.5%, on other filings). Counted as procedural: ESOP items, exchange queries, rating affirmations and ESG ratings, routine debt, investor meetings and presentations, admin notices, meeting notices and voting results, and steps of earlier events.
+    - v2 fixed most of v1's misses: ESOP items, voting results, investor meetings, commercial paper and NCDs, and rating affirmations now come out low.
+    - The 11 misses: steps of big capital raises (IDFC First Bank's EGM notice, Fortis's postal-ballot notice, Poonawalla's QIP closing and allotment, Choice International's bonus AOA change and EGM proceedings); debt (Union Bank's USD 2 billion note programme and its rating); ratings (New India Assurance's affirmation, JSW Infrastructure's ESG rating); and one headline-only investor presentation (Aditya Birla Capital).
+    - Events: equity raises (the IREDA and AU Bank QIPs), Fortis's acquisition and Jubilant FoodWorks' CFO exit came out high. United Spirits' CFO change came out high once and medium twice. Results are still untested: the window had none.
+    - Over-ratings for large companies: IOC's ₹16,649 crore project approvals, NBCC's MoU, Coal India's sponsor support, JK Cement's site accident, Emcure's one-notch rating upgrade (two filings), and ONGC's chairman appointment, which the rubric caps at medium. The prompt doesn't tell the model how big the company is.
+  - Hand-check file: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
+- **2026-12-15, the owner's decisions:**
+  - M0 is off move_signal's path (see Milestones).
+  - No NIFTY 500 price backfill and no daily market-data sync. move_signal fetches what it needs when it needs it: Angel One daily and 15-minute candles, quotes and OI buildup. It stores only its own flags and their outcomes. The failed 12 Dec EOD sync is not being looked into.
+  - The watchlist is the NIFTY 50 for now (see Definitions).
 - **Open:**
-  1. Finish the v2 validation (the second 100), report it, then the owner hand-checks 50 v2 rows.
+  1. The owner hand-checks 50 v2 rows: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
   3. M2:
      - check the first scheduled runs of the daily fetch (from 2026-12-15);
@@ -246,4 +262,5 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
      - before part 2's check, update `earnings_events` with `--refresh-results`. That writes to a shared table, so ask the owner first;
      - run pass test part 2 after the January–February season;
      - check M1 on results filings then.
-  4. M3–M6.
+  4. M3–M6. Before M3: delivery % and bulk/block deals come only from NSE's daily files, and the plan allows only NSE's announcements and calendar endpoints. Ask the owner whether to fetch those files (one or two a day) or drop the two flags.
+  5. Put the watchlist on `main`, asking the owner first, so the daily calendar job tags with it.
