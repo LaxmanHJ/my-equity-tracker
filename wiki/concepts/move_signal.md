@@ -18,7 +18,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 | M0 | Get CATALAN scoring running again | Cause found: the `GEMINI_API_KEY` repo secret was never added. The owner added it on 12-14, and the backlog of about 13,300 calls is draining on the free tier, newest first. **Off move_signal's path (owner, 12-15):** M1 has its own key, prompt and results. move_signal uses CATALAN's filing collection, never its scores. |
 | M1 | Size score for each filing | v1 on 12-14 (200 filings, $0.13): procedural rows 89.5% low. Prompt v2 on 200 other filings, 12-14 and 12-15 ($0.14): 88.5% by my reading, events mostly high. Waiting for the owner's hand check of 50 rows. |
 | M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Built 12-14 (below). Pass test part 1 passed: the calendar listed 487 of last season's 488 NIFTY 500 results (99.8%). Part 2, the notice period, is measured live in the January–February 2027 season. The daily fetch runs as a GitHub Action from 12-15. |
-| M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started. Data is fetched when needed, not synced daily (owner, 12-15): Angel One for prices, volume and OI. Delivery % and bulk/block deals have no Angel One source (see Open). |
+| M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Started 12-15. Delivery % and bulk/block deals come from NSE's daily files, fetched each evening into Turso (`nse_daily.py`, section below; owner, 12-15). Its schedule is not set yet. The Angel One flags (relative volume, OI buildup, opening gap) are not started; that data is fetched when needed, not synced daily (owner, 12-15). |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
 | M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. Design notes agreed 12-15 (below): a 09:12 opening-gap update and "already moved" context. |
 | M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Thresholds approved 12-15, written before any results were looked at (section below). The practice run's filings are being scored 12-15 to 12-17; its scorecard runs once M3, M5 and M6 are built. Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
@@ -157,7 +157,8 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - `move_signal_prompts`: the prompt version labels;
   - `move_signal_runs`: one row per run, which the daily call cap counts;
   - `move_signal_events_calendar`: M2's results meetings. Its `scope` column came after the table, so `ensure_schema` adds missing columns (`ADDED_COLUMNS`) on connect;
-  - `move_signal_fetches`: one row per calendar fetch (M2), the source of "last fetched".
+  - `move_signal_fetches`: one row per calendar fetch (M2), the source of "last fetched";
+  - `move_signal_delivery`, `move_signal_deals` and `move_signal_nse_files`: M3's NSE daily files (section below).
 - **How it's built:** `store.py` takes any DB-API connection.
   - It uses quant_engine's Turso client when running, and `store.local()` (SQLite in memory) in tests, so the tests stay offline.
   - Rows come back as dicts from both.
@@ -166,12 +167,63 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - one row per filing as it's scored (each follows a model call, so a lost row would cost the call again);
   - `executemany` batches for `--recheck`;
   - batched multi-row inserts (`insert_many`) for bulk copies;
-  - M2: one upsert per calendar fetch (`ON CONFLICT (symbol, event_date) DO UPDATE`, which keeps `fetched_at`). `--refresh-results` adds rows to the shared `earnings_events` table.
+  - M2: one upsert per calendar fetch (`ON CONFLICT (symbol, event_date) DO UPDATE`, which keeps `fetched_at`). `--refresh-results` adds rows to the shared `earnings_events` table;
+  - M3: one batched insert per table per evening run, about 65 rows.
+- **Retries (2026-12-15):** every write goes through `store.write()`, which retries a dropped or timed-out connection up to 3 times, 2 s and then 4 s apart.
+  - Why: a practice scoring batch crashed when Turso closed the connection while a result was being saved.
+  - Every write is an INSERT OR IGNORE, an upsert, or a REPLACE of a run's own row, so a repeat can't duplicate anything. SQL errors aren't retried.
 - **Copy:** `python3 -m move_signal.store --migrate-from move_signal/move_signal.db --live` (INSERT OR IGNORE; it checks every old key arrived).
   - On 2026-12-14 it copied 300 results, 2 prompt labels and 2 runs.
   - Every column matched, except `cost_usd` in 22 rows, which differs in the 16th significant digit because Turso's float encoding rounds the last digit differently.
   - The old file stays as a gitignored backup.
 - **Shared code touched:** `quant_engine/data/turso_client.py` `execute()` now raises `RuntimeError` with Turso's message on a failed statement (it raised `KeyError: 'response'`). `src/database/db.js` now exports `db`.
+
+## M3: NSE's daily files (2026-12-15)
+
+`move_signal/nse_daily.py`. Angel One has no delivery % and no bulk or block deals. On 12-15 the owner approved fetching NSE's daily files each evening, and asked for them in the database rather than a file on the Mac.
+
+- **Files:** three plain files from NSE's archive site, `nsearchives.nseindia.com` (no API and no warm-up page):
+  - `MTO_DDMMYYYY.DAT`, the delivery position, one file per session, kept by NSE;
+  - `bulk.csv` and `block.csv`, the latest session's deals. NSE replaces them each session and keeps no archive.
+- **Timing:** on 14 Dec NSE posted the delivery file at 16:46 IST and the deal files at 18:07 IST (their Last-Modified headers).
+  - The job is meant to run at about 20:00 IST; from 19:30 IST it expects that day's files.
+  - A file without deals has no date in it, so its session comes from its Last-Modified time.
+- **Kept:** the holdings and the watchlist, 60 stocks, EQ series only (as `delivery_data` was), in Turso:
+  - `move_signal_delivery`: the session's delivery %;
+  - `move_signal_deals`: deals in those stocks;
+  - `move_signal_nse_files`: one row per file and session, so a session without deals can be told apart from one never fetched.
+  - That is about 65 rows a session. Nothing is deleted: the owner had suggested keeping 20 days, but in Turso the rows are tiny, about 16,000 a year, and deleting would only cost extra writes.
+- **Politeness:** 3 requests an evening, 3 s apart, with the browser user agent of quant_engine's backfills. A 403 or 429 stops the run, and what was already fetched is kept.
+- **Gaps:**
+  - The next run fetches delivery files missed on earlier evenings, up to 5 sessions back.
+  - Deal files can't be fetched later. A missed evening leaves that session's deals unknown, and `--flags` shows the file as not fetched.
+- **History:** `--seed` copied the 20 sessions from 13 Nov to 11 Dec (1,200 rows, no gaps) from `delivery_data`, read only.
+- **Flags:** they say how much, never which way.
+  - Delivery spike: the session's delivery % is at least 1.3 times its median over the 20 earlier sessions. A stock with fewer than 20 earlier sessions gets no spike flag.
+  - Deal: any bulk or block deal in the session.
+- **Why 1.3:** a read-only count over `delivery_data` for the 60 stocks, 2025-01-01 to 2026-12-11 (23,089 stock-days). It counted flags only, and looked at no price moves.
+
+  | Ratio | Stock-days | Flags a session (median, 90th percentile, most) |
+  |---|---|---|
+  | 1.3 | 4.1% | 2, 5, 28 |
+  | 1.5 | 0.7% | 0, 1, 8 |
+  | 2.0 | 0.1% | 0, 0, 1 |
+
+  - 1.5 would give about 17 flags in 40 sessions, under the scorecard's 30, so 1.3.
+  - The setting may change until the scorecard window starts (M6 rules); a change is logged here.
+  - The earlier study's spike (a z-score above 2 over 60 sessions, [delivery_spike.md](delivery_spike.md)) was a different test, of direction.
+- **First live run:** 2026-12-15 at about 01:35 IST, for 14 Dec. It kept 60 delivery rows; none of our stocks had a deal (the files held 187 bulk and 5 block deals). Flags: ADANIPORTS 1.41 times its median, TCS 1.30 times.
+- **Pilot:** unchanged. Delivery is still left out there, because `delivery_data` has nothing from 5 Aug to 11 Nov. Deals in the pilot come from `bulk_block_deals` (to 11 Dec).
+- **Commands:**
+
+  ```bash
+  python3 -m move_signal.nse_daily                    # dry run of the evening job
+  python3 -m move_signal.nse_daily --live             # the evening job
+  python3 -m move_signal.nse_daily --seed [--live]    # copy 20 sessions of history from delivery_data
+  python3 -m move_signal.nse_daily --flags [--day 2026-12-14]
+  ```
+
+- **Not yet:** the evening schedule; the Angel One flags; the one call that returns every flag for every stock in under 60 seconds (M3's acceptance test).
 
 ## M5 design notes (2026-12-15)
 
@@ -349,6 +401,12 @@ What this means in practice, at a 12.9% base rate:
 - **2026-12-15, approval:** the owner approved the M6 thresholds as a whole, including leaving NIFTY 500 names off the list during the window, and the practice run's filing scoring.
   - The thresholds are frozen from here; changes only by dated amendment.
   - Scoring started at 00:58 IST: 200 filings that day within the cap, then 300 and 169 at 00:05 IST on 12-16 and 12-17.
+- **2026-12-15, practice scoring stopped:** the first batch stopped after 37 calls: Turso closed the connection while a result was being saved.
+  - 36 results were saved ($0.025); one call's result was lost, and that filing will be scored again.
+  - Fixed with retries on dropped connections (`store.write`, 5ccc783, 2 tests). The day's other 163 calls restarted at 01:10 IST; then 300 and 170 on 12-16 and 12-17.
+- **2026-12-15, M3 started:** the owner approved fetching NSE's daily files each evening, and asked for them in the database.
+  - Built `nse_daily.py`, three `move_signal_*` tables, `sessions.last_sessions` and 11 offline tests (section above).
+  - First live run: 1,200 history rows copied from `delivery_data`, then 14 Dec's files.
 - **Open:**
   1. The owner hand-checks 50 v2 rows: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
@@ -358,5 +416,7 @@ What this means in practice, at a 12.9% base rate:
      - before part 2's check, update `earnings_events` with `--refresh-results`. That writes to a shared table, so ask the owner first;
      - run pass test part 2 after the January–February season;
      - check M1 on results filings then.
-  4. M3–M6. Before M3: delivery % and bulk/block deals come only from NSE's daily files, and the plan allows only NSE's announcements and calendar endpoints. Ask the owner whether to fetch those files (one or two a day) or drop the two flags.
-  5. Finish scoring the practice run's filings: batches at 00:05 IST on 12-16 and 12-17, or by hand with `python3 -m move_signal.materiality --since 2026-10-23 --until 2026-12-11 --no-universe --live`. The daily cap and the cache stop anything being scored twice.
+  4. M3–M6.
+     - M3's NSE files need a schedule, about 20:00 IST. A GitHub Action is a poor fit: GitHub starts this repo's job 11–15 h late, and the deal files are replaced each session. Ask the owner about the Mac (launchd).
+     - Then the Angel One flags (relative volume by time of day, OI buildup, opening gap), and the one call that returns every flag.
+  5. Finish scoring the practice run's filings: batches at 00:05 IST on 12-16 and 12-17 (300, then 170), or by hand with `python3 -m move_signal.materiality --since 2026-10-23 --until 2026-12-11 --no-universe --live`. The daily cap and the cache stop anything being scored twice.

@@ -32,6 +32,9 @@ PROMPTS = "move_signal_prompts"
 RUNS = "move_signal_runs"
 CALENDAR = "move_signal_events_calendar"
 FETCHES = "move_signal_fetches"
+DELIVERY = "move_signal_delivery"
+DEALS = "move_signal_deals"
+NSE_FILES = "move_signal_nse_files"
 
 SCHEMA = (
     f"""CREATE TABLE IF NOT EXISTS {MATERIALITY} (
@@ -103,6 +106,39 @@ SCHEMA = (
     rows_kept       INTEGER,           -- results meetings saved
     PRIMARY KEY (source, fetched_at)
 )""",
+    # M3: NSE's daily files (nse_daily.py), kept for the holdings and the watchlist only.
+    f"""CREATE TABLE IF NOT EXISTS {DELIVERY} (
+    symbol          TEXT NOT NULL,
+    trade_date      TEXT NOT NULL,     -- the session, YYYY-MM-DD
+    traded_qty      INTEGER,
+    delivery_qty    INTEGER,
+    delivery_pct    REAL,              -- share of the traded quantity marked for delivery, EQ series
+    source          TEXT NOT NULL,     -- 'nse_mto' (NSE's file) or 'delivery_data' (copied once from the app's table)
+    fetched_at      TEXT NOT NULL,     -- IST
+    PRIMARY KEY (symbol, trade_date)
+)""",
+    f"""CREATE TABLE IF NOT EXISTS {DEALS} (
+    trade_date      TEXT NOT NULL,
+    symbol          TEXT NOT NULL,
+    deal_type       TEXT NOT NULL,     -- 'bulk' | 'block'
+    client_name     TEXT NOT NULL,
+    side            TEXT NOT NULL,     -- 'BUY' | 'SELL', as NSE writes it
+    quantity        INTEGER NOT NULL,
+    price           REAL NOT NULL,
+    fetched_at      TEXT NOT NULL,     -- IST
+    PRIMARY KEY (trade_date, symbol, deal_type, client_name, side, quantity, price)
+)""",
+    # One row per NSE file and session, so a session without deals can be told
+    # apart from one whose files were never fetched.
+    f"""CREATE TABLE IF NOT EXISTS {NSE_FILES} (
+    kind            TEXT NOT NULL,     -- 'delivery' | 'bulk' | 'block'
+    session_date    TEXT NOT NULL,     -- the session the file is for, YYYY-MM-DD
+    fetched_at      TEXT NOT NULL,     -- IST, the latest fetch
+    rows_in_file    INTEGER,           -- NULL for history copied from delivery_data
+    rows_kept       INTEGER NOT NULL,  -- rows for the stocks we watch
+    note            TEXT,
+    PRIMARY KEY (kind, session_date)
+)""",
 )
 
 RESULT_COLS = ("symbol", "seq_id", "prompt_hash", "model_id", "announced_at", "category",
@@ -114,6 +150,9 @@ RUN_COLS = ("run_id", "started_at_ist", "finished_at_ist", "model_id", "prompt_h
             "called", "stored", "failed", "input_tokens", "output_tokens", "cost_usd", "stop_reason")
 CALENDAR_COLS = ("symbol", "event_date", "purpose", "description", "company", "scope", "fetched_at", "last_seen_at")
 FETCH_COLS = ("source", "fetched_at", "window_from", "window_to", "rows_seen", "rows_kept")
+DELIVERY_COLS = ("symbol", "trade_date", "traded_qty", "delivery_qty", "delivery_pct", "source", "fetched_at")
+DEAL_COLS = ("trade_date", "symbol", "deal_type", "client_name", "side", "quantity", "price", "fetched_at")
+NSE_FILE_COLS = ("kind", "session_date", "fetched_at", "rows_in_file", "rows_kept", "note")
 # Columns added after a table first reached Turso; ensure_schema() adds them.
 ADDED_COLUMNS = {CALENDAR: ("scope",)}
 _KEY = "symbol = ? AND seq_id = ? AND prompt_hash = ? AND model_id = ?"

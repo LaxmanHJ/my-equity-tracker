@@ -57,6 +57,16 @@ def next_sessions(start: date, n: int, hol: Holidays) -> List[date]:
     return out
 
 
+def last_sessions(end: date, n: int, hol: Holidays) -> List[date]:
+    """The last n trading days on or before end, oldest first."""
+    out, d = [], end
+    while len(out) < n:
+        if is_session(d, hol):
+            out.append(d)
+        d -= timedelta(days=1)
+    return out[::-1]
+
+
 # ── Refreshing the file from NSE ─────────────────────────────────────────────
 
 def merge(current: Dict, nse: Dict, fetched_on: date) -> Dict:
