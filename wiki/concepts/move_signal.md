@@ -21,7 +21,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 | M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started. Data is fetched when needed, not synced daily (owner, 12-15): Angel One for prices, volume and OI. Delivery % and bulk/block deals have no Angel One source (see Open). |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
 | M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. Design notes agreed 12-15 (below): a 09:12 opening-gap update and "already moved" context. |
-| M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Thresholds drafted 12-15, before any results were looked at, waiting for the owner's approval (section below). Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
+| M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Thresholds approved 12-15, written before any results were looked at (section below). The practice run's filings are being scored 12-15 to 12-17; its scorecard runs once M3, M5 and M6 are built. Prices come from Angel One daily candles when needed; no NIFTY 500 backfill (owner, 12-15). |
 
 ## M1 — size score for each filing
 
@@ -194,12 +194,12 @@ Not built yet. Agreed with the owner on 2026-12-15, after they asked how the lis
 
 ## M6 thresholds
 
-**DRAFT of 2026-12-15, waiting for the owner's approval.** The after-the-open score was added the same day, at the owner's request. Written before any flag has been compared with a price move. The base rate and the power figures below come from NIFTY 50 prices up to 22 Oct 2026, with no flags involved. Once approved, nothing here changes except by a dated amendment at the end of this section.
+**Approved by the owner on 2026-12-15.** Drafted the same day, with the after-the-open score added at the owner's request. Written before any flag had been compared with a price move. The base rate and the power figures below come from NIFTY 50 prices up to 22 Oct 2026, with no flags involved. Nothing here changes except by a dated amendment at the end of this section.
 
 **What is judged**
 - Every flag the list sends: one reason for one stock, on the morning list or in an alert. A stock with two reasons on one day counts once for each reason, and once in the "any reason" row.
 - Holdings and watchlist stocks only (60 today). Each day is judged against that day's holdings and watchlist, so the watchlist can change.
-  - NIFTY 500 stocks outside the watchlist aren't judged. Proposed: the list leaves them out during the window.
+  - NIFTY 500 stocks outside the watchlist aren't judged, and the list leaves them out during the window (owner, 2026-12-15).
 - Size only. Direction is never judged, and the list never says up or down.
 
 **Big move**, the plan's definition made exact
@@ -242,7 +242,7 @@ What this means in practice, at a 12.9% base rate:
 - **Points:** hit rates for 1, 2, and 3 or more points are reported, but they decide nothing.
 
 **The window**
-- **Start:** the first session whose list is sent by 09:00 IST from the Mac job, after this draft is approved and the pilot has run. The aim is early January 2027, so the 40 sessions cover the January–February results season.
+- **Start:** the first session whose list is sent by 09:00 IST from the Mac job, after the pilot has run. The aim is early January 2027, so the 40 sessions cover the January–February results season.
 - **Missed sessions:** a session without a list sent by 09:00 doesn't count, and its alerts aren't judged. The window runs until 40 sessions count.
 - **Frozen during the window:** the reasons and their settings, the points, M1's prompt and model, both big-move definitions and this rule.
   - A bug fix is allowed. It is logged below with its date, and the affected reason's count starts again from the fix.
@@ -257,7 +257,7 @@ What this means in practice, at a 12.9% base rate:
 - Before the window, the same scoring runs on late October to mid-December. It covers only the reasons that can be rebuilt as they would have looked at the time:
   - relative volume, from Angel One daily volume;
   - bulk and block deals, from `bulk_block_deals` (to 11 Dec);
-  - high-size filings, once those days are scored. A dry run found 702 filings for the 60 stocks from 23 Oct to 11 Dec, 33 already scored: about $0.47 and three days of the daily cap. Ask the owner first.
+  - high-size filings. A dry run found 702 filings for the 60 stocks from 23 Oct to 11 Dec, 33 already scored. The owner approved scoring the other 669 (about $0.47, three days of the daily cap) on 2026-12-15.
 - Results-soon in the pilot uses the calendar fetched on 14 Dec, which knows the final dates, so its number is optimistic.
 - OI and delivery are left out, because their history has gaps.
 - Reasons and points may still change after the pilot, until the window starts. Changes are logged.
@@ -346,6 +346,9 @@ What this means in practice, at a 12.9% base rate:
 - **2026-12-15, after that:** the owner asked how the list deals with news that is already priced in before they can trade, with mean reversion in mind. Agreed and written up:
   - an after-the-open score in the M6 draft, which labels reasons but doesn't decide keep or drop;
   - for M5, a 09:12 opening-gap update and "already moved" context (M5 design notes).
+- **2026-12-15, approval:** the owner approved the M6 thresholds as a whole, including leaving NIFTY 500 names off the list during the window, and the practice run's filing scoring.
+  - The thresholds are frozen from here; changes only by dated amendment.
+  - Scoring started at 00:58 IST: 200 filings that day within the cap, then 300 and 169 at 00:05 IST on 12-16 and 12-17.
 - **Open:**
   1. The owner hand-checks 50 v2 rows: `move_signal/review/review_2026-12-04_2026-12-07_n50.csv` (gitignored).
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
@@ -356,4 +359,4 @@ What this means in practice, at a 12.9% base rate:
      - run pass test part 2 after the January–February season;
      - check M1 on results filings then.
   4. M3–M6. Before M3: delivery % and bulk/block deals come only from NSE's daily files, and the plan allows only NSE's announcements and calendar endpoints. Ask the owner whether to fetch those files (one or two a day) or drop the two flags.
-  5. The owner approves or changes the M6 thresholds draft.
+  5. Finish scoring the practice run's filings: batches at 00:05 IST on 12-16 and 12-17, or by hand with `python3 -m move_signal.materiality --since 2026-10-23 --until 2026-12-11 --no-universe --live`. The daily cap and the cache stop anything being scored twice.
