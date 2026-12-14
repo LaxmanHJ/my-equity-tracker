@@ -403,7 +403,9 @@ What this means in practice, at a 12.9% base rate:
   - Scoring started at 00:58 IST: 200 filings that day within the cap, then 300 and 169 at 00:05 IST on 12-16 and 12-17.
 - **2026-12-15, practice scoring stopped:** the first batch stopped after 37 calls: Turso closed the connection while a result was being saved.
   - 36 results were saved ($0.025); one call's result was lost, and that filing will be scored again.
-  - Fixed with retries on dropped connections (`store.write`, 5ccc783, 2 tests). The day's other 163 calls restarted at 01:10 IST; then 300 and 170 on 12-16 and 12-17.
+  - Fixed with retries on dropped connections (`store.write`, 5ccc783, 2 tests).
+  - The day's other 163 calls ran from 01:06 IST: 163 saved, 0 failed, $0.111 at list price. Seven failed checks: 5 edited quotes, 2 reasons over 20 words.
+  - That made 232 of the 702 scored and filled the day's cap of 300 calls. The other 470 follow at 00:05 IST: 300 on 12-16, then 170 on 12-17.
 - **2026-12-15, M3 started:** the owner approved fetching NSE's daily files each evening, and asked for them in the database.
   - Built `nse_daily.py`, three `move_signal_*` tables, `sessions.last_sessions` and 11 offline tests (section above).
   - First live run: 1,200 history rows copied from `delivery_data`, then 14 Dec's files.
