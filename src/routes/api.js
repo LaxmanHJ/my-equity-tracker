@@ -38,6 +38,7 @@ import { riskLimits } from '../config/riskLimits.js';
 import { getEquityMovers } from '../services/angelOneMarketData.js';
 import { openPaperCondor, getPaperBook } from '../services/paperCondorService.js';
 import { runEodSync } from '../services/syncOrchestrator.js';
+import { getScoredFilings } from '../services/moveSignalService.js';
 
 const router = express.Router();
 
@@ -260,6 +261,21 @@ router.get('/alerts', async (req, res) => {
     res.json({ alerts });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch alerts' });
+  }
+});
+
+/**
+ * GET /api/move-signal/filings?prompt=<hash>
+ * Scored exchange filings from the local move-signal store (read-only).
+ * An attention list: never buy, sell or a price target.
+ */
+router.get('/move-signal/filings', async (req, res) => {
+  try {
+    const prompt = typeof req.query.prompt === 'string' ? req.query.prompt : undefined;
+    res.json(await getScoredFilings({ prompt }));
+  } catch (error) {
+    console.error('[moveSignal] could not read results:', error.message);
+    res.status(500).json({ error: 'Failed to read move-signal results' });
   }
 });
 

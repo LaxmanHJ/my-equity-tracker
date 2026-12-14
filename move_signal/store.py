@@ -33,9 +33,17 @@ CREATE TABLE IF NOT EXISTS materiality (
     cost_usd        REAL,
     run_id          TEXT NOT NULL,
     scored_at_ist   TEXT NOT NULL,
+    company         TEXT,              -- copied from CATALAN's store so readers
+    headline        TEXT,              -- (the app's page) never need CATALAN
+    attachment_url  TEXT,
     PRIMARY KEY (symbol, seq_id, prompt_hash, model_id)
 );
 CREATE INDEX IF NOT EXISTS idx_materiality_announced ON materiality(announced_at);
+
+CREATE TABLE IF NOT EXISTS prompts (
+    prompt_hash     TEXT PRIMARY KEY,
+    version         TEXT NOT NULL      -- v1, v2, ...
+);
 
 CREATE TABLE IF NOT EXISTS runs (
     run_id          TEXT PRIMARY KEY,
@@ -56,7 +64,10 @@ CREATE TABLE IF NOT EXISTS runs (
 
 RESULT_COLS = ("symbol", "seq_id", "prompt_hash", "model_id", "announced_at", "category",
                "scope", "input_kind", "materiality", "direction", "reason", "evidence_quote",
-               "checks", "input_tokens", "output_tokens", "cost_usd", "run_id", "scored_at_ist")
+               "checks", "input_tokens", "output_tokens", "cost_usd", "run_id", "scored_at_ist",
+               "company", "headline", "attachment_url")
+# Columns added after the first release; connect() adds them to older files.
+ADDED_COLUMNS = {"materiality": ("company", "headline", "attachment_url")}
 RUN_COLS = ("run_id", "started_at_ist", "finished_at_ist", "model_id", "prompt_hash", "selected",
             "called", "stored", "failed", "input_tokens", "output_tokens", "cost_usd", "stop_reason")
 
@@ -70,7 +81,18 @@ def connect(path: Optional[Union[str, Path]] = None, create: bool = True) -> Opt
     conn = sqlite3.connect(p)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA_SQL)
+    for table, cols in ADDED_COLUMNS.items():
+        have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col in cols:
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+    conn.commit()
     return conn
+
+
+def label_prompt(conn: sqlite3.Connection, prompt_hash: str, version: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO prompts (prompt_hash, version) VALUES (?, ?)", (prompt_hash, version))
+    conn.commit()
 
 
 def scored_keys(conn: Optional[sqlite3.Connection], prompt_hash: str, model_id: str) -> Set[Tuple[str, str]]:

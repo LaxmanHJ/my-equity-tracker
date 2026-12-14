@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StockAnalyzer | Move Signal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    .ms-bar {
+      display: flex;
+      gap: 1.25rem;
+      flex-wrap: wrap;
+      align-items: center;
+      padding: 1rem 1.5rem;
+      margin-bottom: 1rem;
+      border-radius: 12px;
+    }
+    .ms-bar .kv { font-size: 0.85rem; color: var(--text-muted); }
+    .ms-bar .kv strong { color: var(--text-primary); font-size: 1rem; margin-left: 0.25rem; }
+    .ms-bar select, .ms-bar input[type="search"] {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 0.4rem 0.6rem;
+      font: inherit;
+      font-size: 0.85rem;
+    }
+    .ms-bar input[type="search"] { min-width: 220px; }
+    .ms-bar label { font-size: 0.85rem; color: var(--text-secondary); display: flex; gap: 0.4rem; align-items: center; cursor: pointer; }
+
+    .chips { display: flex; gap: 0.4rem; }
+    .chip {
+      border: 1px solid var(--border-color);
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 0.3rem 0.8rem;
+      border-radius: 999px;
+      cursor: pointer;
+      font: inherit;
+      font-size: 0.8rem;
+    }
+    .chip[aria-pressed="true"] { background: var(--accent-primary); color: #fff; border-color: transparent; }
+    .chip .n { opacity: 0.75; margin-left: 0.3rem; }
+
+    .ms-wrap { overflow-x: auto; }
+    .ms-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    .ms-table th {
+      text-align: left;
+      padding: 0.6rem 0.75rem;
+      color: var(--text-muted);
+      font-weight: 500;
+      border-bottom: 1px solid var(--border-color);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .ms-table td { padding: 0.7rem 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.04); vertical-align: top; }
+    .ms-table tr:hover td { background: rgba(255,255,255,0.02); }
+    .ms-table tr.mine td:first-child { box-shadow: inset 3px 0 0 var(--accent-primary); }
+
+    .when { white-space: nowrap; color: var(--text-secondary); }
+    .when small { display: block; color: var(--text-muted); }
+    .sym { font-weight: 600; color: var(--text-primary); white-space: nowrap; }
+    .company { display: block; color: var(--text-muted); font-size: 0.75rem; max-width: 12rem; }
+    .tag { display: inline-block; margin-left: 0.35rem; padding: 0 6px; border-radius: 6px; font-size: 0.65rem; font-weight: 600; text-transform: uppercase; background: rgba(99,102,241,0.18); color: #a5b4fc; vertical-align: middle; }
+
+    .pill { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; white-space: nowrap; }
+    .pill-high   { background: rgba(239,68,68,0.15);  color: #ef4444; }
+    .pill-medium { background: rgba(234,179,8,0.15);  color: #eab308; }
+    .pill-low    { background: rgba(148,163,184,0.12); color: #94a3b8; }
+    .pill-none   { background: rgba(148,163,184,0.08); color: var(--text-muted); }
+
+    .dir { white-space: nowrap; font-weight: 500; }
+    .dir-up { color: var(--success); }
+    .dir-down { color: var(--danger); }
+    .dir-unclear { color: var(--text-muted); }
+
+    .what a { color: var(--text-primary); text-decoration: none; border-bottom: 1px dotted var(--text-muted); }
+    .what a:hover { border-bottom-color: var(--text-primary); }
+    .what .cat { display: block; color: var(--text-muted); font-size: 0.72rem; margin-top: 0.2rem; }
+    .what .reason { display: block; color: var(--text-secondary); margin-top: 0.35rem; }
+    .quote {
+      color: var(--text-secondary);
+      font-style: italic;
+      max-width: 26rem;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .flag { display: inline-block; margin: 0 0.25rem 0.25rem 0; padding: 1px 8px; border-radius: 10px; font-size: 0.68rem; background: rgba(234,179,8,0.12); color: #eab308; white-space: nowrap; }
+    .flag.info { background: rgba(148,163,184,0.12); color: #94a3b8; }
+
+    .ms-empty { padding: 2.5rem 1rem; text-align: center; color: var(--text-muted); }
+    .ms-empty code { color: var(--text-secondary); }
+    .ms-note { color: var(--text-muted); font-size: 0.78rem; margin-top: 1rem; line-height: 1.5; }
+  </style>
+</head>
+<body style="padding-top: 2rem;">
+  <main class="main-content" style="padding: 2rem; max-width: 1400px; margin: 0 auto;">
+    <div style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
+      <div>
+        <h2 style="margin:0;">Move Signal</h2>
+        <p style="color: var(--text-muted); margin: 0.25rem 0 0 0; font-size: 0.9rem;">
+          Exchange filings that could move a stock more than usual in the next session.
+          An attention list only: it never says buy, sell or a price target.
+        </p>
+      </div>
+      <a href="/" class="btn btn-secondary" style="text-decoration: none; white-space: nowrap;">&larr; Back to Dashboard</a>
+    </div>
+
+    <div class="ms-bar glass">
+      <div class="kv">Prompt <select id="promptSelect" aria-label="Prompt version"></select></div>
+      <div class="kv">Shown: <strong id="kvShown">—</strong></div>
+      <div class="kv">Last scored: <strong id="kvScored">—</strong></div>
+      <div class="kv" style="margin-left: auto;">Model cost: <strong id="kvCost">—</strong></div>
+    </div>
+
+    <div class="ms-bar glass">
+      <div class="chips" id="ratingChips" role="group" aria-label="Rating"></div>
+      <select id="daySelect" aria-label="Day"></select>
+      <label><input type="checkbox" id="mineOnly" /> My holdings &amp; watchlist</label>
+      <select id="sortSelect" aria-label="Sort">
+        <option value="newest">Newest first</option>
+        <option value="rating">Highest rating first</option>
+      </select>
+      <input type="search" id="searchBox" placeholder="Search stock, headline, reason…" aria-label="Search" style="margin-left: auto;" />
+    </div>
+
+    <div class="glass" style="padding: 0.5rem 0.75rem;">
+      <div class="ms-wrap">
+        <table class="ms-table">
+          <thead>
+            <tr>
+              <th>When (IST)</th>
+              <th>Stock</th>
+              <th>Rating</th>
+              <th>News reads as</th>
+              <th>What happened</th>
+              <th>Evidence from the filing</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div id="emptyState" class="ms-empty" hidden></div>
+    </div>
+
+    <p class="ms-note">
+      Ratings come from <span id="noteModel">gemini-3.5-flash-lite</span>, which reads each filing's headline and first three pages.
+      Rows marked "headline only" had no readable PDF, so open the filing before trusting the rating.
+      Holdings and watchlist are as they were when the filing was scored. This page only reads the local results file;
+      reload to see new scores.
+    </p>
+  </main>
+  <script src="js/moveSignal.js"></script>
+</body>
+</html>

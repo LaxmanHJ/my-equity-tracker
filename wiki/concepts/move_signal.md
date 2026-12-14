@@ -18,7 +18,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 | M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Not started |
 | M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
-| M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Not started |
+| M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. |
 | M6 | Scorecard: hit rate by reason against the base rate, judged on the forward 40 sessions | Not started. The thresholds go in this page **before** any results are looked at. |
 
 ## M1 — size score for each filing
@@ -77,6 +77,21 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
 - The owner hand-checks 50 rows (`--review 50`).
 - The run prints its cost per 100 filings.
 
+## Page: scored filings (early M5 slice, 2026-12-14)
+
+- **Where:** `http://localhost:3000/move-signal.html`, linked as "Move Signal" from the dashboard and fund navigation. Start the app with `npm run dev:all`.
+- **What it shows:** one row per scored filing:
+  - when it was filed (IST) and the stock, tagged if it's a holding or on the watchlist;
+  - the rating, and whether the news reads as good, bad or unclear;
+  - the headline, linked to NSE's PDF, with the model's reason;
+  - the evidence quote and plain-word flags ("Headline only — open the filing", "Quote lightly edited", "Quote not found in filing").
+- **Controls:** a prompt-version selector (defaults to the most recently used), rating chips with counts, day, "my holdings & watchlist", sort, and search.
+- **How it reads data:** `GET /api/move-signal/filings?prompt=<hash>` (`src/services/moveSignalService.js`) reads only `move_signal/move_signal.db`, through `@libsql/client` on a `file:` URL.
+  - The scorer copies company, headline and `attachment_url` into its own rows, so the Node side never reads CATALAN's store, honouring the CATALAN boundary, or Turso.
+  - Links are shown only for https URLs on NSE hosts. NSE moved its archive from `nsearchives.nseindia.com` to `nsearchives.nseindia.in` in late 2026, and both are allowed.
+  - All filing and model text is inserted as text, never as HTML.
+- **Tests:** `tests/moveSignalService.test.mjs` covers a missing file, the version list and default, ordering and parsing, unsafe links, and an older file without the new columns.
+
 ## M6 thresholds
 
 *Write these before looking at any M1–M5 results.* Not written yet.
@@ -125,7 +140,12 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
     3. Appointments are medium at most. CEO, MD or CFO exits stay high.
     4. With no readable text and an uninformative headline, the rating is medium and the direction unclear.
     - Validate v2 on 200 **different** filings (12-04 to 12-07), so it isn't graded on the rows it was tuned on. Then the owner hand-checks 50 of those.
+- **2026-12-14, later:** the owner approved prompt v2 and the page.
+  - Prompt v2 (hash `ec607dbaa35534b9`) is `VERSION = "v2"` in `prompt.py`, with `HISTORY` keeping v1's label.
+  - Its validation runs on 200 filings from 12-04 to 12-07, newest first: 100 on 12-14 within the daily cap, and 100 after midnight IST.
+  - `store.py` gained the `company`, `headline` and `attachment_url` columns, added to older files on connect, and a `prompts` table of version labels.
+  - `--recheck` filled in those details for the 200 v1 rows.
 - **Open:**
-  1. Prompt v2 and its validation run, as above.
+  1. Finish the v2 validation (the second 100), report it, then the owner hand-checks 50 v2 rows.
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
   3. M2–M6.

@@ -73,10 +73,11 @@ The Node sync orchestrator (`src/services/syncOrchestrator.js`) calls the Python
 ### Move signal (`move_signal/`)
 - Personal "which stocks may move" attention list (plan: `data/claude_code_handoff.md`, untracked; design: `wiki/concepts/move_signal.md`). Never outputs buy, sell or targets.
 - `materiality.py` — M1 size score per filing (high/medium/low, direction, reason, evidence quote) from CATALAN's local store, read-only. Dry run by default; `--live` calls Gemini with its own key `MOVE_SIGNAL_GEMINI_API_KEY` (never CATALAN's quota). Results in `move_signal/move_signal.db` (gitignored).
+- Page `public/move-signal.html` (`js/moveSignal.js`) and `GET /api/move-signal/filings` (`src/services/moveSignalService.js`): read-only view of `move_signal/move_signal.db`. The scorer copies each filing's company, headline and link into that file, so the Node side never reads CATALAN's store or Turso.
 
 ### Frontend (`public/`)
 - Vanilla JS SPA — no framework
-- `js/app.js` (~1250 lines) — dashboard logic; `js/fund.js` — fund page; `risk.html` — risk monitor (alerts only)
+- `js/app.js` (~1250 lines) — dashboard logic; `js/fund.js` — fund page; `risk.html` — risk monitor (alerts only); `move-signal.html` — scored filings (read-only)
 - Charts via Chart.js
 
 ### Caching strategy

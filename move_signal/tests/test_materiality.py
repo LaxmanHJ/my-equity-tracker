@@ -47,10 +47,12 @@ def cat_conn():
     conn.row_factory = sqlite3.Row
     conn.executescript("""
         CREATE TABLE announcements (id INTEGER PRIMARY KEY, symbol TEXT, seq_id TEXT, company TEXT,
-            announced_at TEXT, headline TEXT, category TEXT, attachment_size TEXT);
+            announced_at TEXT, headline TEXT, category TEXT, attachment_size TEXT,
+            attachment_url TEXT DEFAULT 'https://nsearchives.nseindia.com/corporate/test.pdf');
         CREATE TABLE pdf_texts (announcement_id INTEGER PRIMARY KEY, status TEXT, text TEXT);
     """)
-    conn.executemany("INSERT INTO announcements VALUES (?,?,?,?,?,?,?,?)", ANNOUNCEMENTS)
+    conn.executemany("INSERT INTO announcements (id, symbol, seq_id, company, announced_at, headline, "
+                     "category, attachment_size) VALUES (?,?,?,?,?,?,?,?)", ANNOUNCEMENTS)
     conn.executemany("INSERT INTO pdf_texts VALUES (?,?,?)", PDFS)
     return conn
 
@@ -205,6 +207,44 @@ def test_live_run_stores_results_and_never_scores_a_pair_twice(cat_conn, ms_conn
     again = M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
                   generate=gen, now=NOW, out=quiet)
     assert again["called"] == 0 and len(gen.calls) == 3
+
+
+def test_live_run_saves_filing_details_and_labels_the_prompt(cat_conn, ms_conn):
+    M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
+          generate=fake_generate(), now=NOW, out=quiet)
+    row = ms_conn.execute("SELECT company, headline, attachment_url FROM materiality WHERE symbol='INFY'").fetchone()
+    assert row["company"] == "Infosys Limited" and "Financial Results" in row["headline"]
+    assert row["attachment_url"].startswith("https://nsearchives.nseindia.com/")
+    labels = dict(ms_conn.execute("SELECT prompt_hash, version FROM prompts").fetchall())
+    assert labels[P.PROMPT_HASH] == P.VERSION and labels["47d16bc152087cd5"] == "v1"
+
+
+def test_connect_adds_new_columns_to_an_older_file(tmp_path):
+    old = tmp_path / "old.db"
+    conn = sqlite3.connect(old)
+    conn.execute("""CREATE TABLE materiality (   -- the table as the first release created it
+        symbol TEXT NOT NULL, seq_id TEXT NOT NULL, prompt_hash TEXT NOT NULL, model_id TEXT NOT NULL,
+        announced_at TEXT NOT NULL, category TEXT, scope TEXT NOT NULL, input_kind TEXT NOT NULL,
+        materiality TEXT, direction TEXT, reason TEXT, evidence_quote TEXT, checks TEXT NOT NULL,
+        input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, run_id TEXT NOT NULL,
+        scored_at_ist TEXT NOT NULL, PRIMARY KEY (symbol, seq_id, prompt_hash, model_id))""")
+    conn.execute("INSERT INTO materiality (symbol, seq_id, prompt_hash, model_id, announced_at, scope, "
+                 "input_kind, checks, run_id, scored_at_ist) VALUES ('INFY', 's1', 'h', 'm', "
+                 "'2026-12-10T18:05:00', '[]', 'pdf', '[]', 'r', '2026-12-14T01:35:00')")
+    conn.commit(); conn.close()
+    upgraded = store.connect(old)
+    cols = {r["name"] for r in upgraded.execute("PRAGMA table_info(materiality)")}
+    assert {"company", "headline", "attachment_url"} <= cols
+    assert upgraded.execute("SELECT COUNT(*) FROM materiality").fetchone()[0] == 1   # data kept
+
+
+def test_recheck_fills_details_missing_from_older_rows(cat_conn, ms_conn):
+    M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
+          generate=fake_generate(), now=NOW, out=quiet)
+    ms_conn.execute("UPDATE materiality SET company = NULL, headline = NULL, attachment_url = NULL")
+    result = M.recheck(ms_conn=ms_conn, cat_conn=cat_conn, out=quiet)
+    assert result["filled"] == 3
+    assert ms_conn.execute("SELECT COUNT(*) FROM materiality WHERE headline IS NULL").fetchone()[0] == 0
 
 
 def test_daily_cap_and_limit(cat_conn, ms_conn, monkeypatch):

@@ -82,7 +82,7 @@ def scope(include_universe: bool = True, hold: Optional[Iterable[str]] = None,
 
 SELECT_SQL = """
 SELECT a.id, a.symbol, a.seq_id, a.company, a.announced_at, a.headline, a.category,
-       a.attachment_size, p.status AS pdf_status, p.text AS pdf_text
+       a.attachment_size, a.attachment_url, p.status AS pdf_status, p.text AS pdf_text
 FROM announcements a
 LEFT JOIN pdf_texts p ON p.announcement_id = a.id
 WHERE a.announced_at >= ? AND a.announced_at < ?
@@ -252,6 +252,7 @@ def run(since: date, until: date, *, live: bool = False, limit: Optional[int] = 
 
     from move_signal import transport
     generate = generate or transport.generate_json
+    _label_prompts(ms_conn)
     run_id = f"{now:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}"
     started = now.isoformat(timespec="seconds")
     called = stored = failed = tok_in = tok_out = 0
@@ -290,7 +291,9 @@ def run(since: date, until: date, *, live: bool = False, limit: Optional[int] = 
                 "scope": r["scope"], "input_kind": r["input_kind"], **fields, "checks": checks,
                 "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
                 "cost_usd": cost_usd(reply.input_tokens, reply.output_tokens), "run_id": run_id,
-                "scored_at_ist": datetime.now(IST).isoformat(timespec="seconds")})
+                "scored_at_ist": datetime.now(IST).isoformat(timespec="seconds"),
+                "company": r.get("company"), "headline": r.get("headline"),
+                "attachment_url": r.get("attachment_url")})
             stored += 1
         finished = True
     finally:
@@ -347,23 +350,39 @@ def report(since: date, until: date, ms_conn: Optional[sqlite3.Connection] = Non
     return {"n": len(rows), "by_category": by_cat, "checks": checks, "cost_usd": total}
 
 
+def _label_prompts(ms_conn: sqlite3.Connection) -> None:
+    store.label_prompt(ms_conn, P.PROMPT_HASH, P.VERSION)
+    for prompt_hash, version in P.HISTORY.items():
+        store.label_prompt(ms_conn, prompt_hash, version)
+
+
 def recheck(ms_conn: Optional[sqlite3.Connection] = None, cat_conn: Optional[sqlite3.Connection] = None,
             out: Callable[[str], None] = print) -> Dict[str, Counter]:
-    """Re-run the quote check on stored results with the current checker.
+    """Re-run the quote check on stored results with the current checker, and
+    fill in filing details (company, headline, link) that older rows lack.
     No model calls. Other checks are kept as they were."""
     ms_conn = ms_conn or store.connect(create=False)
     if ms_conn is None:
         out("Nothing stored yet.")
         return {"before": Counter(), "after": Counter()}
     cat_conn = cat_conn or catalan_readonly()
+    _label_prompts(ms_conn)
     before: Counter = Counter()
     after: Counter = Counter()
+    filled = 0
     for r in list(ms_conn.execute("SELECT * FROM materiality")):
         old = json.loads(r["checks"])
         a = cat_conn.execute(
-            "SELECT a.symbol, a.company, a.headline, a.category, p.status AS pdf_status, p.text AS pdf_text "
+            "SELECT a.symbol, a.company, a.headline, a.category, a.attachment_url, "
+            "p.status AS pdf_status, p.text AS pdf_text "
             "FROM announcements a LEFT JOIN pdf_texts p ON p.announcement_id = a.id "
             "WHERE a.symbol = ? AND a.seq_id = ?", (r["symbol"], r["seq_id"])).fetchone()
+        if a is not None and r["headline"] is None:
+            ms_conn.execute("UPDATE materiality SET company = ?, headline = ?, attachment_url = ? "
+                            "WHERE symbol = ? AND seq_id = ? AND prompt_hash = ? AND model_id = ?",
+                            (a["company"], a["headline"], a["attachment_url"],
+                             r["symbol"], r["seq_id"], r["prompt_hash"], r["model_id"]))
+            filled += 1
         if "unparseable" in old or a is None:
             new = old
         else:
@@ -379,7 +398,9 @@ def recheck(ms_conn: Optional[sqlite3.Connection] = None, cat_conn: Optional[sql
     ms_conn.commit()
     out(f"checks before: {dict(before) or 'none'}")
     out(f"checks after:  {dict(after) or 'none'}")
-    return {"before": before, "after": after}
+    if filled:
+        out(f"filled in company, headline and link for {filled} older results")
+    return {"before": before, "after": after, "filled": filled}
 
 
 def review_sample(since: date, until: date, n: int = 50, seed: int = 7,
@@ -426,7 +447,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("--no-universe", action="store_true", help="holdings and watchlist only")
     ap.add_argument("--report", action="store_true", help="summarise stored results")
     ap.add_argument("--review", type=int, metavar="N", help="write N random results to a CSV for a hand check")
-    ap.add_argument("--recheck", action="store_true", help="re-run the quote check on stored results (no model calls)")
+    ap.add_argument("--recheck", action="store_true",
+                    help="re-run quote checks and fill in missing filing details (no model calls)")
     args = ap.parse_args(argv)
     if args.recheck:
         recheck()
