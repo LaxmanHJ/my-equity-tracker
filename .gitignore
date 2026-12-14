@@ -49,7 +49,7 @@ catalan/data/*.db-*
 # silent, permanent loss of one day per day. See catalan/CLAUDE.md.
 catalan/**/__pycache__/
 
-# move_signal: one local SQLite file, plus hand-check CSVs (wiki/concepts/move_signal.md)
+# move_signal: the pre-Turso local file (kept as a backup) and hand-check CSVs (wiki/concepts/move_signal.md)
 move_signal/*.db
 move_signal/*.db-*
 move_signal/review/

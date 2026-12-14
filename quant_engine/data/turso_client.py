@@ -126,8 +126,10 @@ class TursoCursor:
     def execute(self, sql: str, params=None):
         payload = {"requests": [{"type": "execute", "stmt": _build_stmt(sql, params)}]}
         data = self._post(payload)
-        result = data["results"][0]["response"]["result"]
-        self._parse_result(result)
+        first = data["results"][0]
+        if first.get("type") == "error":        # e.g. "no such table": say so, not KeyError
+            raise RuntimeError(f"Turso statement failed: {first.get('error', {}).get('message', first)}")
+        self._parse_result(first["response"]["result"])
         return self
 
     def executemany(self, sql: str, params_list):

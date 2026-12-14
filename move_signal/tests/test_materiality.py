@@ -59,7 +59,10 @@ def cat_conn():
 
 @pytest.fixture
 def ms_conn():
-    return store.connect(":memory:")
+    return store.local()          # same tables as Turso, in memory
+
+
+MAT, RUNS, PROMPTS = store.MATERIALITY, store.RUNS, store.PROMPTS
 
 
 def fake_generate(answer=GOOD, fail_on=None, exc=None):
@@ -155,12 +158,12 @@ def test_recheck_rewrites_only_quote_flags(cat_conn, ms_conn):
     gen = fake_generate(answer={**GOOD, "evidence_quote": "Revenue grew 12% ... interim dividend"})
     M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
           generate=gen, now=NOW, out=quiet)
-    ms_conn.execute("UPDATE materiality SET checks = ? WHERE symbol = 'INFY'",
+    ms_conn.execute(f"UPDATE {MAT} SET checks = ? WHERE symbol = 'INFY'",
                     (json.dumps(["quote_not_in_text", "reason_over_20_words"]),))   # as an older checker stored it
     result = M.recheck(ms_conn=ms_conn, cat_conn=cat_conn, out=quiet)
-    infy = ms_conn.execute("SELECT checks FROM materiality WHERE symbol = 'INFY'").fetchone()
+    infy = ms_conn.execute(f"SELECT checks FROM {MAT} WHERE symbol = 'INFY'").fetchone()
     assert json.loads(infy["checks"]) == ["reason_over_20_words"]
-    tata = ms_conn.execute("SELECT checks FROM materiality WHERE symbol = 'TATASTEEL'").fetchone()
+    tata = ms_conn.execute(f"SELECT checks FROM {MAT} WHERE symbol = 'TATASTEEL'").fetchone()
     assert json.loads(tata["checks"]) == ["quote_not_in_text"]       # headline-only: still not found
     assert result["after"]["quote_not_in_text"] == result["before"]["quote_not_in_text"] - 1
 
@@ -182,15 +185,25 @@ def test_long_documents_are_capped(cat_conn):
 
 # ── Runs ─────────────────────────────────────────────────────────────────────
 
-def test_dry_run_calls_nothing_and_creates_no_file(cat_conn, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "ms.db")
+def test_dry_run_calls_nothing_and_writes_nothing(cat_conn, monkeypatch):
+    empty = sqlite3.connect(":memory:")                  # stands in for a Turso with no tables yet
+    monkeypatch.setattr(store, "turso", lambda: empty)
 
     def boom(*_):
         raise AssertionError("a dry run must not call the model")
 
     out = M.run(SINCE, UNTIL, cat_conn=cat_conn, scope_map=SCOPE, generate=boom, now=NOW, out=quiet)
     assert out["dry_run"] and out["batch"] == 3 and out["estimated_cost_usd"] > 0
-    assert not (tmp_path / "ms.db").exists()
+    assert empty.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0   # no table made
+
+
+def test_connect_makes_tables_only_when_asked():
+    empty = sqlite3.connect(":memory:")
+    assert store.connect(create=False, conn=empty) is None
+    made = store.connect(create=True, conn=empty)
+    for table in (MAT, RUNS, PROMPTS, store.CALENDAR):
+        assert store.has_table(made, table)
+    assert store.connect(create=False, conn=empty) is empty
 
 
 def test_live_run_stores_results_and_never_scores_a_pair_twice(cat_conn, ms_conn):
@@ -198,10 +211,10 @@ def test_live_run_stores_results_and_never_scores_a_pair_twice(cat_conn, ms_conn
     first = M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
                   generate=gen, now=NOW, out=quiet)
     assert first["stored"] == 3 and len(gen.calls) == 3
-    row = ms_conn.execute("SELECT * FROM materiality WHERE symbol='INFY'").fetchone()
+    row = ms_conn.execute(f"SELECT * FROM {MAT} WHERE symbol='INFY'").fetchone()
     assert (row["materiality"], row["direction"], row["input_kind"]) == ("high", "up", "pdf")
     assert json.loads(row["checks"]) == [] and row["cost_usd"] == pytest.approx(M.cost_usd(1000, 50))
-    tata = ms_conn.execute("SELECT checks FROM materiality WHERE symbol='TATASTEEL'").fetchone()
+    tata = ms_conn.execute(f"SELECT checks FROM {MAT} WHERE symbol='TATASTEEL'").fetchone()
     assert json.loads(tata["checks"]) == ["quote_not_in_text"]   # headline-only input has no such text
 
     again = M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
@@ -212,39 +225,74 @@ def test_live_run_stores_results_and_never_scores_a_pair_twice(cat_conn, ms_conn
 def test_live_run_saves_filing_details_and_labels_the_prompt(cat_conn, ms_conn):
     M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
           generate=fake_generate(), now=NOW, out=quiet)
-    row = ms_conn.execute("SELECT company, headline, attachment_url FROM materiality WHERE symbol='INFY'").fetchone()
+    row = ms_conn.execute(f"SELECT company, headline, attachment_url FROM {MAT} WHERE symbol='INFY'").fetchone()
     assert row["company"] == "Infosys Limited" and "Financial Results" in row["headline"]
     assert row["attachment_url"].startswith("https://nsearchives.nseindia.com/")
-    labels = dict(ms_conn.execute("SELECT prompt_hash, version FROM prompts").fetchall())
+    labels = dict(ms_conn.execute(f"SELECT prompt_hash, version FROM {PROMPTS}").fetchall())
     assert labels[P.PROMPT_HASH] == P.VERSION and labels["47d16bc152087cd5"] == "v1"
 
 
-def test_connect_adds_new_columns_to_an_older_file(tmp_path):
+def _old_local_file(path):
+    """The pre-Turso file: unprefixed tables, and the first release's columns."""
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE materiality (symbol TEXT NOT NULL, seq_id TEXT NOT NULL, prompt_hash TEXT NOT NULL,
+            model_id TEXT NOT NULL, announced_at TEXT NOT NULL, category TEXT, scope TEXT NOT NULL,
+            input_kind TEXT NOT NULL, materiality TEXT, direction TEXT, reason TEXT, evidence_quote TEXT,
+            checks TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL,
+            run_id TEXT NOT NULL, scored_at_ist TEXT NOT NULL, PRIMARY KEY (symbol, seq_id, prompt_hash, model_id));
+        CREATE TABLE runs (run_id TEXT PRIMARY KEY, started_at_ist TEXT NOT NULL, finished_at_ist TEXT,
+            model_id TEXT NOT NULL, prompt_hash TEXT NOT NULL, selected INTEGER NOT NULL, called INTEGER NOT NULL,
+            stored INTEGER NOT NULL, failed INTEGER NOT NULL, input_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, stop_reason TEXT);
+        INSERT INTO materiality (symbol, seq_id, prompt_hash, model_id, announced_at, scope, input_kind,
+            materiality, checks, cost_usd, run_id, scored_at_ist)
+            VALUES ('INFY', 's1', 'h', 'm', '2026-12-10T18:05:00', '["holding"]', 'pdf', 'high', '[]',
+                    0.0007, 'r1', '2026-12-14T01:35:00'),
+                   ('TCS', 's2', 'h', 'm', '2026-12-11T09:00:00', '["nifty500"]', 'headline', 'low', '[]',
+                    0.0005, 'r1', '2026-12-14T01:36:00');
+        INSERT INTO runs VALUES ('r1', '2026-12-14T01:35:28+05:30', '2026-12-14T02:00:49+05:30', 'm', 'h',
+                                 401, 200, 200, 0, 318755, 15271, 0.1338, NULL);
+    """)
+    conn.commit()
+    conn.close()
+
+
+def test_migrate_copies_an_older_local_file_once(tmp_path):
     old = tmp_path / "old.db"
-    conn = sqlite3.connect(old)
-    conn.execute("""CREATE TABLE materiality (   -- the table as the first release created it
-        symbol TEXT NOT NULL, seq_id TEXT NOT NULL, prompt_hash TEXT NOT NULL, model_id TEXT NOT NULL,
-        announced_at TEXT NOT NULL, category TEXT, scope TEXT NOT NULL, input_kind TEXT NOT NULL,
-        materiality TEXT, direction TEXT, reason TEXT, evidence_quote TEXT, checks TEXT NOT NULL,
-        input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, run_id TEXT NOT NULL,
-        scored_at_ist TEXT NOT NULL, PRIMARY KEY (symbol, seq_id, prompt_hash, model_id))""")
-    conn.execute("INSERT INTO materiality (symbol, seq_id, prompt_hash, model_id, announced_at, scope, "
-                 "input_kind, checks, run_id, scored_at_ist) VALUES ('INFY', 's1', 'h', 'm', "
-                 "'2026-12-10T18:05:00', '[]', 'pdf', '[]', 'r', '2026-12-14T01:35:00')")
-    conn.commit(); conn.close()
-    upgraded = store.connect(old)
-    cols = {r["name"] for r in upgraded.execute("PRAGMA table_info(materiality)")}
-    assert {"company", "headline", "attachment_url"} <= cols
-    assert upgraded.execute("SELECT COUNT(*) FROM materiality").fetchone()[0] == 1   # data kept
+    _old_local_file(old)
+    target = sqlite3.connect(":memory:")
+    dry = store.migrate_local_file(old, target, out=quiet)
+    assert dry[MAT]["local"] == 2 and target.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
+    live = store.migrate_local_file(old, target, live=True, out=quiet)
+    assert live[MAT] == {"local": 2, "before": 0, "after": 2, "absent": 0}
+    assert live[RUNS]["after"] == 1 and PROMPTS not in live          # the old file had no prompts table
+    row = store.query(target, f"SELECT * FROM {MAT} WHERE symbol = 'INFY'")[0]
+    assert (row["materiality"], row["cost_usd"], row["headline"]) == ("high", 0.0007, None)
+    again = store.migrate_local_file(old, target, live=True, out=quiet)
+    assert again[MAT]["after"] == 2 and again[RUNS]["after"] == 1    # a second copy adds nothing
+
+
+def test_insert_many_chunks_and_upserts():
+    conn = store.local()
+    rows = [(f"S{i}", "2027-01-1" + str(i % 9), "Financial Results", None, None, "t0", "t0") for i in range(25)]
+    assert store.insert_many(conn, store.CALENDAR, store.CALENDAR_COLS, rows, chunk=10) == 25
+    assert store.count(conn, store.CALENDAR) == 25
+    seen_again = [(s, d, "Financial Results/Dividend", None, None, "t1", "t1") for s, d, *_ in rows[:3]]
+    store.insert_many(conn, store.CALENDAR, store.CALENDAR_COLS, seen_again,
+                      on_conflict="ON CONFLICT (symbol, event_date) DO UPDATE SET "
+                                  "purpose = excluded.purpose, last_seen_at = excluded.last_seen_at")
+    r = store.query(conn, f"SELECT * FROM {store.CALENDAR} WHERE symbol = 'S0'")[0]
+    assert (r["purpose"], r["fetched_at"], r["last_seen_at"]) == ("Financial Results/Dividend", "t0", "t1")
 
 
 def test_recheck_fills_details_missing_from_older_rows(cat_conn, ms_conn):
     M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
           generate=fake_generate(), now=NOW, out=quiet)
-    ms_conn.execute("UPDATE materiality SET company = NULL, headline = NULL, attachment_url = NULL")
+    ms_conn.execute(f"UPDATE {MAT} SET company = NULL, headline = NULL, attachment_url = NULL")
     result = M.recheck(ms_conn=ms_conn, cat_conn=cat_conn, out=quiet)
     assert result["filled"] == 3
-    assert ms_conn.execute("SELECT COUNT(*) FROM materiality WHERE headline IS NULL").fetchone()[0] == 0
+    assert ms_conn.execute(f"SELECT COUNT(*) FROM {MAT} WHERE headline IS NULL").fetchone()[0] == 0
 
 
 def test_daily_cap_and_limit(cat_conn, ms_conn, monkeypatch):
@@ -285,7 +333,7 @@ def test_an_interrupted_run_still_counts_against_the_daily_cap(cat_conn, ms_conn
     with pytest.raises(KeyboardInterrupt):
         M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
               generate=fake_generate(fail_on=2, exc=KeyboardInterrupt()), now=NOW, out=quiet)
-    row = ms_conn.execute("SELECT called, stored, stop_reason FROM runs").fetchone()
+    row = ms_conn.execute(f"SELECT called, stored, stop_reason FROM {RUNS}").fetchone()
     assert tuple(row) == (1, 1, "interrupted")
     assert M.run(SINCE, UNTIL, live=True, cat_conn=cat_conn, ms_conn=ms_conn, scope_map=SCOPE,
                  generate=fake_generate(), now=NOW, out=quiet)["called"] == 1   # 1 of 2 left today

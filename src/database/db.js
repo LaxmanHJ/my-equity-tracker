@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import { createClient } from '@libsql/client';
 
-const db = createClient({
+// Exported for read-only services that keep their own queries
+// (src/services/moveSignalService.js).
+export const db = createClient({
   url: process.env.TURSO_DATABASE_URL,
   authToken: process.env.TURSO_AUTH_TOKEN,
 });

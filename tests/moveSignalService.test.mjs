@@ -1,8 +1,9 @@
 /**
  * Tests for the read-only move-signal service (src/services/moveSignalService.js).
  *
- * Each test builds a throwaway SQLite file shaped like the one the Python
- * scorer writes (move_signal/store.py), so nothing here needs the real data.
+ * Each test builds a throwaway SQLite file with the tables the Python scorer
+ * keeps in Turso (move_signal/store.py) and passes it in as the client, so
+ * nothing here needs Turso or the real data.
  *
  * Run: `npm test`
  */
@@ -12,23 +13,27 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createClient } from '@libsql/client';
-import { getScoredFilings, safeLink } from '../src/services/moveSignalService.js';
+import { getScoredFilings, safeLink, TABLES } from '../src/services/moveSignalService.js';
 
 const V1 = '47d16bc152087cd5';
 const V2 = 'ec607dbaa35534b9';
 
-async function makeDb({ withDetails = true, withPrompts = true } = {}) {
+function tempClient() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'move-signal-'));
-  const dbPath = path.join(dir, 'move_signal.db');
-  const db = createClient({ url: `file:${dbPath}` });
-  await db.executeMultiple(`
-    CREATE TABLE materiality (
+  const client = createClient({ url: `file:${path.join(dir, 'store.db')}` });
+  return { client, cleanup: () => { client.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+async function makeStore({ withPrompts = true } = {}) {
+  const { client, cleanup } = tempClient();
+  await client.executeMultiple(`
+    CREATE TABLE ${TABLES.materiality} (
       symbol TEXT, seq_id TEXT, prompt_hash TEXT, model_id TEXT, announced_at TEXT, category TEXT,
       scope TEXT, input_kind TEXT, materiality TEXT, direction TEXT, reason TEXT, evidence_quote TEXT,
-      checks TEXT, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, run_id TEXT, scored_at_ist TEXT
-      ${withDetails ? ', company TEXT, headline TEXT, attachment_url TEXT' : ''}
+      checks TEXT, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, run_id TEXT, scored_at_ist TEXT,
+      company TEXT, headline TEXT, attachment_url TEXT
     );
-    ${withPrompts ? 'CREATE TABLE prompts (prompt_hash TEXT PRIMARY KEY, version TEXT NOT NULL);' : ''}
+    ${withPrompts ? `CREATE TABLE ${TABLES.prompts} (prompt_hash TEXT PRIMARY KEY, version TEXT NOT NULL);` : ''}
   `);
   const rows = [
     // symbol, seq, prompt, announced, scope, kind, materiality, direction, checks, cost, scored, url
@@ -37,33 +42,36 @@ async function makeDb({ withDetails = true, withPrompts = true } = {}) {
     ['BEL', 's3', V2, '2026-12-07T15:00:00', '["nifty500"]', 'pdf', 'high', 'up', '[]', 0.0006, '2026-12-14T09:55:00', 'https://nsearchives.nseindia.com/corporate/b.pdf'],
   ];
   for (const [symbol, seq, hash, at, scope, kind, mat, dir, checks, cost, scored, url] of rows) {
-    await db.execute({
-      sql: `INSERT INTO materiality (symbol, seq_id, prompt_hash, model_id, announced_at, category, scope,
-              input_kind, materiality, direction, reason, evidence_quote, checks, cost_usd, run_id, scored_at_ist
-              ${withDetails ? ', company, headline, attachment_url' : ''})
-            VALUES (?, ?, ?, 'gemini-3.5-flash-lite', ?, 'Updates', ?, ?, ?, ?, 'why', 'quote', ?, ?, 'r', ?
-              ${withDetails ? ', ?, ?, ?' : ''})`,
+    await client.execute({
+      sql: `INSERT INTO ${TABLES.materiality} (symbol, seq_id, prompt_hash, model_id, announced_at, category, scope,
+              input_kind, materiality, direction, reason, evidence_quote, checks, cost_usd, run_id, scored_at_ist,
+              company, headline, attachment_url)
+            VALUES (?, ?, ?, 'gemini-3.5-flash-lite', ?, 'Updates', ?, ?, ?, ?, 'why', 'quote', ?, ?, 'r', ?, ?, ?, ?)`,
       args: [symbol, seq, hash, at, scope, kind, mat, dir, checks, cost, scored,
-        ...(withDetails ? [`${symbol} Ltd`, `${symbol} Ltd has informed the Exchange about news`, url] : [])],
+        `${symbol} Ltd`, `${symbol} Ltd has informed the Exchange about news`, url],
     });
   }
   if (withPrompts) {
-    await db.execute({ sql: 'INSERT INTO prompts VALUES (?, ?), (?, ?)', args: [V1, 'v1', V2, 'v2'] });
+    await client.execute({ sql: `INSERT INTO ${TABLES.prompts} VALUES (?, ?), (?, ?)`, args: [V1, 'v1', V2, 'v2'] });
   }
-  db.close();
-  return { dbPath, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { client, cleanup };
 }
 
-test('missing results file means "not available", not an error', async () => {
-  const out = await getScoredFilings({ dbPath: path.join(os.tmpdir(), 'does-not-exist', 'x.db') });
-  assert.equal(out.available, false);
-  assert.deepEqual(out.filings, []);
+test('no move-signal tables yet means "not available", not an error', async () => {
+  const { client, cleanup } = tempClient();
+  try {
+    const out = await getScoredFilings({ client });
+    assert.equal(out.available, false);
+    assert.deepEqual(out.filings, []);
+  } finally {
+    cleanup();
+  }
 });
 
 test('defaults to the most recently used prompt and lists every version', async () => {
-  const { dbPath, cleanup } = await makeDb();
+  const { client, cleanup } = await makeStore();
   try {
-    const out = await getScoredFilings({ dbPath });
+    const out = await getScoredFilings({ client });
     assert.equal(out.available, true);
     assert.deepEqual(out.prompts.map((p) => [p.version, p.count]), [['v2', 1], ['v1', 2]]);
     assert.equal(out.prompt.hash, V2);
@@ -74,9 +82,9 @@ test('defaults to the most recently used prompt and lists every version', async 
 });
 
 test('one prompt\'s filings: newest first, lists parsed, unsafe links dropped', async () => {
-  const { dbPath, cleanup } = await makeDb();
+  const { client, cleanup } = await makeStore();
   try {
-    const out = await getScoredFilings({ dbPath, prompt: V1 });
+    const out = await getScoredFilings({ client, prompt: V1 });
     assert.deepEqual(out.filings.map((f) => f.symbol), ['TCS', 'INFY']);
     const [tcs, infy] = out.filings;
     assert.deepEqual(infy.scope, ['holding', 'nifty500']);
@@ -90,14 +98,12 @@ test('one prompt\'s filings: newest first, lists parsed, unsafe links dropped', 
   }
 });
 
-test('an older file without details or version labels still reads', async () => {
-  const { dbPath, cleanup } = await makeDb({ withDetails: false, withPrompts: false });
+test('without version labels, filings still read and the version is empty', async () => {
+  const { client, cleanup } = await makeStore({ withPrompts: false });
   try {
-    const out = await getScoredFilings({ dbPath, prompt: V1 });
+    const out = await getScoredFilings({ client, prompt: V1 });
     assert.equal(out.prompt.version, null);
     assert.equal(out.filings.length, 2);
-    assert.equal(out.filings[0].headline, null);
-    assert.equal(out.filings[0].link, null);
   } finally {
     cleanup();
   }

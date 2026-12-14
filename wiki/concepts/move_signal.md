@@ -86,11 +86,32 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - the headline, linked to NSE's PDF, with the model's reason;
   - the evidence quote and plain-word flags ("Headline only — open the filing", "Quote lightly edited", "Quote not found in filing").
 - **Controls:** a prompt-version selector (defaults to the most recently used), rating chips with counts, day, "my holdings & watchlist", sort, and search.
-- **How it reads data:** `GET /api/move-signal/filings?prompt=<hash>` (`src/services/moveSignalService.js`) reads only `move_signal/move_signal.db`, through `@libsql/client` on a `file:` URL.
-  - The scorer copies company, headline and `attachment_url` into its own rows, so the Node side never reads CATALAN's store, honouring the CATALAN boundary, or Turso.
+- **How it reads data:** `GET /api/move-signal/filings?prompt=<hash>` (`src/services/moveSignalService.js`) reads only the `move_signal_materiality` and `move_signal_prompts` tables, through the app's Turso client (`db` from `src/database/db.js`, loaded on first use so tests can pass a local client instead).
+  - The scorer copies company, headline and `attachment_url` into its own rows, so the Node side never reads CATALAN's store, honouring the CATALAN boundary.
   - Links are shown only for https URLs on NSE hosts. NSE moved its archive from `nsearchives.nseindia.com` to `nsearchives.nseindia.in` in late 2026, and both are allowed.
   - All filing and model text is inserted as text, never as HTML.
-- **Tests:** `tests/moveSignalService.test.mjs` covers a missing file, the version list and default, ordering and parsing, unsafe links, and an older file without the new columns.
+- **Tests:** `tests/moveSignalService.test.mjs` covers missing tables, the version list and default, ordering and parsing, unsafe links, and a store without version labels.
+
+## Storage: Turso since 2026-12-14
+
+- **Where:** at the owner's request, results moved from the local file `move_signal/move_signal.db` to the app's Turso database, in tables prefixed `move_signal_` because that database is shared:
+  - `move_signal_materiality`: the M1 results;
+  - `move_signal_prompts`: the prompt version labels;
+  - `move_signal_runs`: one row per run, which the daily call cap counts;
+  - `move_signal_events_calendar`: M2's results meetings.
+- **How it's built:** `store.py` takes any DB-API connection.
+  - It uses quant_engine's Turso client when running, and `store.local()` (SQLite in memory) in tests, so the tests stay offline.
+  - Rows come back as dicts from both.
+  - A dry run never makes tables: `connect(create=False)` returns None when the store isn't there yet.
+- **Writes:**
+  - one row per filing as it's scored (each follows a model call, so a lost row would cost the call again);
+  - `executemany` batches for `--recheck`;
+  - batched multi-row inserts (`insert_many`) for bulk copies.
+- **Copy:** `python3 -m move_signal.store --migrate-from move_signal/move_signal.db --live` (INSERT OR IGNORE; it checks every old key arrived).
+  - On 2026-12-14 it copied 300 results, 2 prompt labels and 2 runs.
+  - Every column matched, except `cost_usd` in 22 rows, which differs in the 16th significant digit because Turso's float encoding rounds the last digit differently.
+  - The old file stays as a gitignored backup.
+- **Shared code touched:** `quant_engine/data/turso_client.py` `execute()` now raises `RuntimeError` with Turso's message on a failed statement (it raised `KeyError: 'response'`). `src/database/db.js` now exports `db`.
 
 ## M6 thresholds
 

@@ -17,8 +17,10 @@ except ImportError:                     # pragma: no cover - dotenv is in every 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent
 
-# One local SQLite file for everything this module writes (gitignored).
-DB_PATH = Path(os.getenv("MOVE_SIGNAL_DB_PATH", ROOT / "move_signal.db"))
+# Results live in Turso (store.py) since 2026-12-14. This was the local SQLite
+# file used before that (gitignored); it is only read, by
+# `python3 -m move_signal.store --migrate-from`, and kept as a backup.
+LEGACY_DB_PATH = ROOT / "move_signal.db"
 WATCHLIST_PATH = ROOT / "watchlist.json"
 PORTFOLIO_JS = REPO_ROOT / "src" / "config" / "portfolio.js"
 REVIEW_DIR = ROOT / "review"

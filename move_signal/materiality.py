@@ -10,7 +10,7 @@ local store, read-only, after CATALAN's own exclusions and near-duplicate
 filter, then this module's procedural skip list (config.SKIP_CATEGORIES).
 
 Dry run is the default. It prints what would be scored and the estimated
-cost, and writes nothing.
+cost, and writes nothing. Results go to Turso (tables move_signal_*, store.py).
 
     python3 -m move_signal.materiality                              # dry run, last 3 days
     python3 -m move_signal.materiality --since 2026-12-08 --until 2026-12-12 --limit 200
@@ -211,7 +211,7 @@ def cost_usd(tokens_in: int, tokens_out: int) -> float:
 
 def run(since: date, until: date, *, live: bool = False, limit: Optional[int] = None,
         include_universe: bool = True, cat_conn: Optional[sqlite3.Connection] = None,
-        ms_conn: Optional[sqlite3.Connection] = None,
+        ms_conn: Optional[store.Conn] = None,
         scope_map: Optional[Dict[str, Tuple[str, ...]]] = None,
         generate: Optional[Callable] = None, now: Optional[datetime] = None,
         out: Callable[[str], None] = print) -> Dict:
@@ -320,14 +320,12 @@ def run(since: date, until: date, *, live: bool = False, limit: Optional[int] = 
 
 # ── Reading results back ─────────────────────────────────────────────────────
 
-def _scored(ms_conn: sqlite3.Connection, since: date, until: date) -> List[Dict]:
-    return [dict(r) for r in ms_conn.execute(
-        "SELECT * FROM materiality WHERE prompt_hash = ? AND model_id = ? "
-        "AND announced_at >= ? AND announced_at < ? ORDER BY announced_at DESC",
-        (P.PROMPT_HASH, config.MODEL_ID, since.isoformat(), (until + timedelta(days=1)).isoformat()))]
+def _scored(ms_conn: store.Conn, since: date, until: date) -> List[Dict]:
+    return store.scored(ms_conn, P.PROMPT_HASH, config.MODEL_ID, since.isoformat(),
+                        (until + timedelta(days=1)).isoformat())
 
 
-def report(since: date, until: date, ms_conn: Optional[sqlite3.Connection] = None,
+def report(since: date, until: date, ms_conn: Optional[store.Conn] = None,
            out: Callable[[str], None] = print) -> Dict:
     """Ratings by category, the share of failed checks, and cost per 100 filings."""
     ms_conn = ms_conn or store.connect(create=False)
@@ -350,17 +348,18 @@ def report(since: date, until: date, ms_conn: Optional[sqlite3.Connection] = Non
     return {"n": len(rows), "by_category": by_cat, "checks": checks, "cost_usd": total}
 
 
-def _label_prompts(ms_conn: sqlite3.Connection) -> None:
+def _label_prompts(ms_conn: store.Conn) -> None:
     store.label_prompt(ms_conn, P.PROMPT_HASH, P.VERSION)
     for prompt_hash, version in P.HISTORY.items():
         store.label_prompt(ms_conn, prompt_hash, version)
 
 
-def recheck(ms_conn: Optional[sqlite3.Connection] = None, cat_conn: Optional[sqlite3.Connection] = None,
+def recheck(ms_conn: Optional[store.Conn] = None, cat_conn: Optional[sqlite3.Connection] = None,
             out: Callable[[str], None] = print) -> Dict[str, Counter]:
     """Re-run the quote check on stored results with the current checker, and
     fill in filing details (company, headline, link) that older rows lack.
-    No model calls. Other checks are kept as they were."""
+    No model calls. Other checks are kept as they were. Updates are sent as
+    one batch each."""
     ms_conn = ms_conn or store.connect(create=False)
     if ms_conn is None:
         out("Nothing stored yet.")
@@ -369,8 +368,9 @@ def recheck(ms_conn: Optional[sqlite3.Connection] = None, cat_conn: Optional[sql
     _label_prompts(ms_conn)
     before: Counter = Counter()
     after: Counter = Counter()
-    filled = 0
-    for r in list(ms_conn.execute("SELECT * FROM materiality")):
+    details, new_checks = [], []
+    for r in store.all_results(ms_conn):
+        key = (r["symbol"], r["seq_id"], r["prompt_hash"], r["model_id"])
         old = json.loads(r["checks"])
         a = cat_conn.execute(
             "SELECT a.symbol, a.company, a.headline, a.category, a.attachment_url, "
@@ -378,11 +378,7 @@ def recheck(ms_conn: Optional[sqlite3.Connection] = None, cat_conn: Optional[sql
             "FROM announcements a LEFT JOIN pdf_texts p ON p.announcement_id = a.id "
             "WHERE a.symbol = ? AND a.seq_id = ?", (r["symbol"], r["seq_id"])).fetchone()
         if a is not None and r["headline"] is None:
-            ms_conn.execute("UPDATE materiality SET company = ?, headline = ?, attachment_url = ? "
-                            "WHERE symbol = ? AND seq_id = ? AND prompt_hash = ? AND model_id = ?",
-                            (a["company"], a["headline"], a["attachment_url"],
-                             r["symbol"], r["seq_id"], r["prompt_hash"], r["model_id"]))
-            filled += 1
+            details.append((a["company"], a["headline"], a["attachment_url"], *key))
         if "unparseable" in old or a is None:
             new = old
         else:
@@ -392,19 +388,18 @@ def recheck(ms_conn: Optional[sqlite3.Connection] = None, cat_conn: Optional[sql
         before.update(old)
         after.update(new)
         if new != old:
-            ms_conn.execute("UPDATE materiality SET checks = ? WHERE symbol = ? AND seq_id = ? "
-                            "AND prompt_hash = ? AND model_id = ?",
-                            (json.dumps(new), r["symbol"], r["seq_id"], r["prompt_hash"], r["model_id"]))
-    ms_conn.commit()
+            new_checks.append((json.dumps(new), *key))
+    store.fill_details(ms_conn, details)
+    store.set_checks(ms_conn, new_checks)
     out(f"checks before: {dict(before) or 'none'}")
     out(f"checks after:  {dict(after) or 'none'}")
-    if filled:
-        out(f"filled in company, headline and link for {filled} older results")
-    return {"before": before, "after": after, "filled": filled}
+    if details:
+        out(f"filled in company, headline and link for {len(details)} older results")
+    return {"before": before, "after": after, "filled": len(details)}
 
 
 def review_sample(since: date, until: date, n: int = 50, seed: int = 7,
-                  ms_conn: Optional[sqlite3.Connection] = None,
+                  ms_conn: Optional[store.Conn] = None,
                   cat_conn: Optional[sqlite3.Connection] = None,
                   path: Optional[Path] = None) -> Path:
     """Write a random sample to CSV for a hand check, with a blank column for your rating."""
