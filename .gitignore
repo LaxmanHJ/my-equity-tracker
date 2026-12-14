@@ -48,3 +48,9 @@ catalan/data/*.db-*
 # Ignoring it makes the daily Action's `git add` a no-op that still exits 0 —
 # silent, permanent loss of one day per day. See catalan/CLAUDE.md.
 catalan/**/__pycache__/
+
+# move_signal: one local SQLite file, plus hand-check CSVs (wiki/concepts/move_signal.md)
+move_signal/*.db
+move_signal/*.db-*
+move_signal/review/
+move_signal/**/__pycache__/

@@ -78,6 +78,22 @@ jobs:
       - name: Run tests
         run: python -m pytest quant_engine/tests/ -q
 
+  move_signal:
+    name: move_signal (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        # move_signal reads CATALAN's store and reuses its filters and Gemini
+        # error types, so it runs on CATALAN's dependency set.
+        run: python -m pip install -r catalan/requirements.txt
+      - name: Run tests
+        run: python -m pytest move_signal/tests/ -q
+
   node:
     name: node (npm test)
     runs-on: ubuntu-latest

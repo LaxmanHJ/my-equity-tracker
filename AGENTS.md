@@ -35,6 +35,7 @@ python3 -m quant_engine.data.backfill_regime --from-csv ~/Downloads/india_vix.cs
 npm test                                          # Node.js tests
 python -m pytest quant_engine/tests/ -q           # Python data-service tests
 python -m pytest catalan/tests/ -q                # CATALAN tests
+python -m pytest move_signal/tests/ -q            # move-signal tests
 python -m pytest quant_engine/tests/test_membership.py  # Single Python test file
 ```
 
@@ -68,6 +69,10 @@ The Node sync orchestrator (`src/services/syncOrchestrator.js`) calls the Python
 - `routers/data_sync.py` — `/api/sync/eod`, `/api/sync/vix`, `/api/sync/fii`, `/api/data/freshness`
 - `data/loader.py` — reads price history from Turso; `data/membership.py` — point-in-time index membership (also used by CATALAN)
 - `data/nse_fetcher.py` — Direct NSE India VIX fetcher (session-based, auto-chunks >1yr ranges); `data/backfill_*.py` — CLI backfills (VIX/regime, FII/DII, sector indices, delivery, bulk deals, earnings, bhavcopy, F&O OI, membership)
+
+### Move signal (`move_signal/`)
+- Personal "which stocks may move" attention list (plan: `data/claude_code_handoff.md`, untracked; design: `wiki/concepts/move_signal.md`). Never outputs buy, sell or targets.
+- `materiality.py` — M1 size score per filing (high/medium/low, direction, reason, evidence quote) from CATALAN's local store, read-only. Dry run by default; `--live` calls Gemini with its own key `MOVE_SIGNAL_GEMINI_API_KEY` (never CATALAN's quota). Results in `move_signal/move_signal.db` (gitignored).
 
 ### Frontend (`public/`)
 - Vanilla JS SPA — no framework
