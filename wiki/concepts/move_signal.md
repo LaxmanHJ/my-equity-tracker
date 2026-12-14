@@ -15,7 +15,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 |---|---|---|
 | M0 | Get CATALAN scoring running again | Cause found: the `GEMINI_API_KEY` repo secret was never added. The owner added it on 12-14 and the first run is scoring. The backlog of about 13,300 calls is draining on the free tier, newest first. |
 | M1 | Size score for each filing | First live run done 12-14 (200 filings, $0.13). Orders, M&A and exits mostly high; procedural rows 90% low, right at the bar. Prompt v2 proposed (below), then the owner's hand check. |
-| M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Built 12-14 (below). Pass test part 1 passed: the calendar listed 487 of last season's 488 NIFTY 500 results (99.8%). Part 2, the notice period, is measured live in the January–February 2027 season and needs the daily fetch scheduled. |
+| M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Built 12-14 (below). Pass test part 1 passed: the calendar listed 487 of last season's 488 NIFTY 500 results (99.8%). Part 2, the notice period, is measured live in the January–February 2027 season. The daily fetch runs as a GitHub Action from 12-15. |
 | M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
 | M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. |
@@ -101,6 +101,13 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
      - Without the quarter-end filter it is 487 of 489. The extra miss is Star Health's 20 Oct filing for the June quarter, a late refiling rather than a results day.
      - **Caveat:** this reads the calendar as it stands now, so a meeting that moved shows its final date. Part 2 measures what was known in advance.
   2. **Notice, live:** in the January–February 2027 season, at least 90% of NIFTY 500 results must have their meeting first seen at least 2 days before the broadcast. This needs the daily fetch running from now on. Check with `--check-lead --from 2027-01-01 --to 2027-02-28`.
+- **Daily job:** `.github/workflows/move-signal-calendar.yml` runs `python -m move_signal.results_calendar --live` every day at 00:23 UTC (05:53 IST), weekends included.
+  - It runs from `main` with the existing Turso repo secrets, so it doesn't depend on the Mac.
+  - The time is off the hour because GitHub delays top-of-the-hour schedules most. It falls after the previous day's filings and before the 08:45 IST morning list.
+  - The repo is public, so the job's log is too. It prints counts only, never which stocks are holdings.
+  - To run it by hand: GitHub → Actions → "Move signal results calendar" → Run workflow. A "dry run" box fetches and prints without writing.
+  - A 403 or 429 from NSE fails the run, with no retry.
+  - Added 2026-12-14 at the owner's request. The first scheduled run is 2026-12-15 at 05:53 IST.
 - **NSE politeness:**
   - one event-calendar request per run, through CATALAN's NSE session;
   - a 403 or 429 stops the run with no retry;
@@ -228,12 +235,15 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - The first daily fetch (12-14 to 2027-02-12) found 17 board meetings. 3 are for results, all NIFTY 500: INDIACEM on 16 Jan, ULTRACEMCO on 18 Jan, COFORGE on 22 Jan.
   - `--refresh-results` fetched 8,587 broadcasts (31 May to 14 Dec, 16 requests) and added 8,517 rows to `earnings_events` (106,982 → 115,499).
   - Pass test part 1: 487 of 488 = 99.8%, pass (details in the M2 section).
+- **2026-12-14, later:** at the owner's request, added the daily GitHub Action (`move-signal-calendar.yml`) and pushed `move-signal` to `main`.
+  - It was checked on a clean copy of the commit, with no `.env` and Turso settings from the environment only: the move_signal tests pass, and the daily command reads holdings, watchlist, the NIFTY 500 list and Turso.
 - **Open:**
   1. Finish the v2 validation (the second 100), report it, then the owner hand-checks 50 v2 rows.
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
   3. M2:
-     - schedule the daily calendar fetch, a GitHub Action or the Mac, as the owner chooses;
+     - check the first scheduled runs of the daily fetch (from 2026-12-15);
      - add NSE's 2027 holidays when they're published;
+     - before part 2's check, update `earnings_events` with `--refresh-results`. That writes to a shared table, so ask the owner first;
      - run pass test part 2 after the January–February season;
      - check M1 on results filings then.
   4. M3–M6.

@@ -1,0 +1,87 @@
+# Move signal — daily results calendar (M2).
+#
+# Saves the board meetings NSE's event calendar lists for financial results,
+# from today to 60 days ahead, into Turso (move_signal_events_calendar), and
+# logs the fetch (move_signal_fetches). The Move Signal page reads them for
+# "Results in the next 3 trading days".
+#
+# WHY EVERY DAY, IN THE CLOUD: each meeting keeps the day it was first seen,
+# and part 2 of M2's pass test (January–February 2027) measures how far ahead
+# results dates were known from exactly those daily sightings. A missed day
+# makes notice look shorter than it was, so this can't depend on a laptop
+# being awake. A meeting no fetch has listed for 48 hours drops off the page,
+# which also needs the fetch to keep running.
+#
+# NSE: one request a run, through CATALAN's NSE session (warm-up page,
+# cookies). A 403 or 429 fails the run with no retry. Weekends included:
+# companies announce meetings on any day.
+#
+# The repo is public, so this job's log is too: it prints counts only, never
+# which stocks are holdings.
+#
+# Required repository secrets (already set; eod-sync.yml uses them too):
+#   TURSO_DATABASE_URL, TURSO_AUTH_TOKEN
+#
+# Design: wiki/concepts/move_signal.md (M2). Code: move_signal/results_calendar.py.
+
+name: Move signal results calendar
+
+on:
+  schedule:
+    # 00:23 UTC = 05:53 IST, every day: after the previous day's filings, and
+    # before the 08:45 IST morning list. Off the hour, because GitHub delays
+    # top-of-the-hour schedules most (see catalan-forward-log.yml).
+    - cron: "23 0 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Fetch and print only; write nothing to Turso"
+        type: boolean
+        default: false
+
+concurrency:
+  group: move-signal-calendar
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # explicit bash adds pipefail, so a failed fetch fails the step despite tee
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      # move_signal reuses CATALAN's NSE session and frozen NIFTY 500 list; this
+      # is the same install as ci.yml's move_signal job.
+      - name: Install dependencies
+        run: python -m pip install -r catalan/requirements.txt
+
+      - name: Save NSE's results meetings (today to 60 days ahead) to Turso
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then MODE=--dry-run; else MODE=--live; fi
+          python -m move_signal.results_calendar "$MODE" 2>&1 | tee "$RUNNER_TEMP/calendar.txt"
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "### Move signal — results calendar"
+            echo '```'
+            cat "$RUNNER_TEMP/calendar.txt" 2>/dev/null || echo "the fetch step produced no output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
