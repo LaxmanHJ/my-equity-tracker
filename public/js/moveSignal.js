@@ -1,11 +1,14 @@
 /**
- * Move Signal page: scored exchange filings from GET /api/move-signal/filings.
+ * Move Signal page: scored exchange filings from GET /api/move-signal/filings,
+ * and results due in the next 3 trading days from GET /api/move-signal/results-soon.
  * Read-only. All filing and model text is inserted as text, never as HTML.
  */
 (function () {
   'use strict';
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const SOON_FOLD = 12;      // more NIFTY 500 names than this on one day fold into a "show" list
   const RATINGS = ['high', 'medium', 'low'];
   const RATING_RANK = { high: 0, medium: 1, low: 2 };
   const DIRECTION = {
@@ -24,7 +27,7 @@
     bad_direction: 'Unusable direction',
   };
 
-  const state = { data: null, rating: 'all', day: 'all', mineOnly: false, query: '', sort: 'newest' };
+  const state = { data: null, rating: 'all', day: 'all', mineOnly: false, query: '', sort: 'newest', resultsSoon: new Map() };
   const $ = (id) => document.getElementById(id);
 
   function el(tag, props, ...children) {
@@ -47,6 +50,10 @@
     if (!day) return '';
     const [, m, d] = day.split('-');
     return `${Number(d)} ${MONTHS[Number(m) - 1]}`;
+  }
+
+  function fmtWeekday(day) {
+    return `${WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()]} ${fmtDay(day)}`;
   }
 
   function fmtScored(iso) {
@@ -122,6 +129,8 @@
     const tags = [];
     if (f.scope.includes('holding')) tags.push(el('span', { class: 'tag', text: 'holding' }));
     if (f.scope.includes('watchlist')) tags.push(el('span', { class: 'tag', text: 'watchlist' }));
+    const due = state.resultsSoon.get(f.symbol);
+    if (due) tags.push(el('span', { class: 'tag results', title: 'Results board meeting (NSE event calendar)', text: `results ${fmtDay(due)}` }));
 
     const rating = f.materiality || 'none';
     const dir = DIRECTION[f.direction] || { text: '—', cls: 'dir-unclear' };
@@ -212,6 +221,65 @@
     render();
   }
 
+  // ── Results soon (M2) ─────────────────────────────────────────────────────
+
+  function soonChip(m) {
+    const mine = isMine(m);
+    const label = mine ? `${m.symbol} · ${m.scope.includes('holding') ? 'holding' : 'watchlist'}` : m.symbol;
+    return el('span', { class: mine ? 'soon-sym mine' : 'soon-sym', title: [m.company, m.purpose].filter(Boolean).join(' — '), text: label });
+  }
+
+  function renderSoon(data) {
+    $('soonDays').textContent = data.sessions.length ? data.sessions.map(fmtWeekday).join(' · ') : '';
+    $('kvCalendar').textContent = data.lastFetch ? fmtScored(data.lastFetch) : 'never';
+    const body = $('soonBody');
+    if (!data.available) {
+      body.replaceChildren(el('span', { class: 'soon-quiet' },
+        'No results calendar yet. Fetch it with ', el('code', { text: 'python3 -m move_signal.results_calendar --live' }), '.'));
+      return;
+    }
+    const notes = [];
+    if (data.stale) {
+      notes.push(el('div', { class: 'soon-warn', text: 'The calendar has not been fetched for two days, so meetings may have moved. Run the daily fetch.' }));
+    }
+    if (data.holidaysUnknownFor.length) {
+      notes.push(el('div', { class: 'soon-quiet', text: `NSE has not published its ${data.holidaysUnknownFor.join(', ')} holidays yet, so trading days are counted as weekdays.` }));
+    }
+    const byDay = new Map();
+    for (const m of data.meetings) {
+      if (!byDay.has(m.eventDate)) byDay.set(m.eventDate, []);
+      byDay.get(m.eventDate).push(m);
+    }
+    const days = [...byDay].map(([day, list]) => {
+      const mine = list.filter(isMine);
+      const rest = list.filter((m) => !isMine(m));
+      const others = rest.length > SOON_FOLD
+        ? el('details', null, el('summary', { text: `${rest.length} NIFTY 500 stocks` }), rest.map(soonChip))
+        : rest.map(soonChip);
+      return el('div', { class: 'soon-day' }, el('span', { class: 'd', text: `${fmtWeekday(day)} · ${list.length}` }), mine.map(soonChip), others);
+    });
+    if (!days.length && !data.stale) {
+      days.push(el('span', { class: 'soon-quiet', text: 'No results meetings for your holdings, watchlist or the NIFTY 500 in these days.' }));
+    }
+    body.replaceChildren(...notes, ...days);
+  }
+
+  async function loadSoon() {
+    let data;
+    try {
+      const res = await fetch('/api/move-signal/results-soon');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+    } catch (err) {
+      $('soonBody').replaceChildren(el('span', { class: 'soon-warn', text: `Could not load the results calendar (${err.message}).` }));
+      return;
+    }
+    state.resultsSoon = new Map();
+    for (const m of data.meetings) if (!state.resultsSoon.has(m.symbol)) state.resultsSoon.set(m.symbol, m.eventDate);
+    renderSoon(data);
+    if (state.data && state.data.filings.length) render();     // add the results tags to rows already shown
+  }
+
   // ── Wiring ────────────────────────────────────────────────────────────────
 
   $('promptSelect').addEventListener('change', (e) => load(e.target.value));
@@ -221,4 +289,5 @@
   $('searchBox').addEventListener('input', (e) => { state.query = e.target.value.trim().toLowerCase(); render(); });
 
   load();
+  loadSoon();
 })();

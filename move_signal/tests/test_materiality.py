@@ -275,10 +275,10 @@ def test_migrate_copies_an_older_local_file_once(tmp_path):
 
 def test_insert_many_chunks_and_upserts():
     conn = store.local()
-    rows = [(f"S{i}", "2027-01-1" + str(i % 9), "Financial Results", None, None, "t0", "t0") for i in range(25)]
+    rows = [(f"S{i}", "2027-01-1" + str(i % 9), "Financial Results", None, None, "[]", "t0", "t0") for i in range(25)]
     assert store.insert_many(conn, store.CALENDAR, store.CALENDAR_COLS, rows, chunk=10) == 25
     assert store.count(conn, store.CALENDAR) == 25
-    seen_again = [(s, d, "Financial Results/Dividend", None, None, "t1", "t1") for s, d, *_ in rows[:3]]
+    seen_again = [(s, d, "Financial Results/Dividend", None, None, "[]", "t1", "t1") for s, d, *_ in rows[:3]]
     store.insert_many(conn, store.CALENDAR, store.CALENDAR_COLS, seen_again,
                       on_conflict="ON CONFLICT (symbol, event_date) DO UPDATE SET "
                                   "purpose = excluded.purpose, last_seen_at = excluded.last_seen_at")

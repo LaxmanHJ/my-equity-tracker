@@ -21,7 +21,7 @@ LLM-maintained knowledge base (Karpathy wiki pattern). Every paper, concept, and
 
 | File | Topic |
 |------|-------|
-| [move_signal.md](concepts/move_signal.md) | **Move signal (2026-12-14)** — personal "which stocks may move" attention list; milestones M0–M6, M1 size-score design (scope, filters, prompt hash, own Gemini key, cache key, checks, cost), run commands, open items |
+| [move_signal.md](concepts/move_signal.md) | **Move signal (2026-12-14)** — personal "which stocks may move" attention list; milestones M0–M6, M1 size-score design (scope, filters, prompt hash, own Gemini key, cache key, checks, cost), M2 results calendar and its pass test (99.8% coverage), Turso storage, run commands, open items |
 | [retired_engine_2026_12.md](concepts/retired_engine_2026_12.md) | **Retired engine (2026-12-14)** — what was removed (ML, scoring, Sicilian, strategies, backtester, research scripts, sentiment, signal queue), why (no PIT edge, below-baseline RF, three inconsistent engines, costs at ₹1L), what stayed, and how to restore from `c14964b` |
 | [factor_scoring.md](concepts/factor_scoring.md) | Multi-factor scoring engine — weights, normalization, thresholds |
 | [momentum.md](concepts/momentum.md) | Cross-sectional vs. time-series momentum |

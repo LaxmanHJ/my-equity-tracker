@@ -31,6 +31,7 @@ MATERIALITY = "move_signal_materiality"
 PROMPTS = "move_signal_prompts"
 RUNS = "move_signal_runs"
 CALENDAR = "move_signal_events_calendar"
+FETCHES = "move_signal_fetches"
 
 SCHEMA = (
     f"""CREATE TABLE IF NOT EXISTS {MATERIALITY} (
@@ -85,11 +86,23 @@ SCHEMA = (
     purpose         TEXT NOT NULL,     -- NSE's purpose, e.g. 'Financial Results/Dividend'
     description     TEXT,              -- NSE's bm_desc
     company         TEXT,
+    scope           TEXT,              -- JSON list: holding / watchlist / nifty500; [] = outside scope
     fetched_at      TEXT NOT NULL,     -- IST time the meeting was FIRST seen; never updated
     last_seen_at    TEXT NOT NULL,     -- IST time of the latest fetch that still listed it
     PRIMARY KEY (symbol, event_date)
 )""",
     f"CREATE INDEX IF NOT EXISTS idx_{CALENDAR}_date ON {CALENDAR}(event_date)",
+    # One row per live fetch, so "last fetched" moves even when a fetch finds
+    # nothing new to save (a quiet month has no results meetings ahead).
+    f"""CREATE TABLE IF NOT EXISTS {FETCHES} (
+    source          TEXT NOT NULL,     -- 'event_calendar' (NSE, live) or 'event_calendar_file' (a saved response)
+    fetched_at      TEXT NOT NULL,     -- IST
+    window_from     TEXT,
+    window_to       TEXT,
+    rows_seen       INTEGER,           -- rows NSE returned
+    rows_kept       INTEGER,           -- results meetings saved
+    PRIMARY KEY (source, fetched_at)
+)""",
 )
 
 RESULT_COLS = ("symbol", "seq_id", "prompt_hash", "model_id", "announced_at", "category",
@@ -99,7 +112,10 @@ RESULT_COLS = ("symbol", "seq_id", "prompt_hash", "model_id", "announced_at", "c
 PROMPT_COLS = ("prompt_hash", "version")
 RUN_COLS = ("run_id", "started_at_ist", "finished_at_ist", "model_id", "prompt_hash", "selected",
             "called", "stored", "failed", "input_tokens", "output_tokens", "cost_usd", "stop_reason")
-CALENDAR_COLS = ("symbol", "event_date", "purpose", "description", "company", "fetched_at", "last_seen_at")
+CALENDAR_COLS = ("symbol", "event_date", "purpose", "description", "company", "scope", "fetched_at", "last_seen_at")
+FETCH_COLS = ("source", "fetched_at", "window_from", "window_to", "rows_seen", "rows_kept")
+# Columns added after a table first reached Turso; ensure_schema() adds them.
+ADDED_COLUMNS = {CALENDAR: ("scope",)}
 _KEY = "symbol = ? AND seq_id = ? AND prompt_hash = ? AND model_id = ?"
 
 Conn = Any            # sqlite3.Connection, or quant_engine.data.turso_client.TursoConnection
@@ -124,6 +140,11 @@ def count(conn: Conn, table: str) -> int:
 def ensure_schema(conn: Conn) -> None:
     for stmt in SCHEMA:
         conn.execute(stmt)
+    for table, cols in ADDED_COLUMNS.items():
+        have = {r["name"] for r in query(conn, f"PRAGMA table_info({table})")}
+        for col in cols:
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
     conn.commit()
 
 

@@ -38,7 +38,7 @@ import { riskLimits } from '../config/riskLimits.js';
 import { getEquityMovers } from '../services/angelOneMarketData.js';
 import { openPaperCondor, getPaperBook } from '../services/paperCondorService.js';
 import { runEodSync } from '../services/syncOrchestrator.js';
-import { getScoredFilings } from '../services/moveSignalService.js';
+import { getScoredFilings, getUpcomingResults } from '../services/moveSignalService.js';
 
 const router = express.Router();
 
@@ -266,7 +266,7 @@ router.get('/alerts', async (req, res) => {
 
 /**
  * GET /api/move-signal/filings?prompt=<hash>
- * Scored exchange filings from the local move-signal store (read-only).
+ * Scored exchange filings from the move_signal_* tables in Turso (read-only).
  * An attention list: never buy, sell or a price target.
  */
 router.get('/move-signal/filings', async (req, res) => {
@@ -276,6 +276,21 @@ router.get('/move-signal/filings', async (req, res) => {
   } catch (error) {
     console.error('[moveSignal] could not read results:', error.message);
     res.status(500).json({ error: 'Failed to read move-signal results' });
+  }
+});
+
+/**
+ * GET /api/move-signal/results-soon
+ * Results meetings (holdings, watchlist, NIFTY 500) from today to the third
+ * trading day ahead, from NSE's event calendar as saved by
+ * move_signal/results_calendar.py (read-only).
+ */
+router.get('/move-signal/results-soon', async (req, res) => {
+  try {
+    res.json(await getUpcomingResults());
+  } catch (error) {
+    console.error('[moveSignal] could not read the results calendar:', error.message);
+    res.status(500).json({ error: 'Failed to read the results calendar' });
   }
 });
 

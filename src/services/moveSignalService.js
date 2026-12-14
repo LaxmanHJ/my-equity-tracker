@@ -5,17 +5,28 @@
  * results to Turso, in tables prefixed move_signal_ (move_signal/store.py).
  * This module only reads them: it never writes, and it never touches CATALAN.
  * The scorer copies each filing's company, headline and link into its own
- * rows, so nothing here depends on CATALAN's store.
+ * rows, so nothing here depends on CATALAN's store. The results calendar (M2,
+ * move_signal/results_calendar.py) is read the same way.
  *
  * An attention list: it never says buy, sell or a price target.
  * Design: wiki/concepts/move_signal.md.
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 export const TABLES = {
   materiality: 'move_signal_materiality',
   prompts: 'move_signal_prompts',
+  calendar: 'move_signal_events_calendar',
+  fetches: 'move_signal_fetches',
 };
 const MAX_ROWS = 2000;
 const EMPTY = { available: false, prompts: [], prompt: null, filings: [] };
+export const SOON_SESSIONS = 3;          // "results in the next 3 sessions" (M2)
+const STALE_AFTER_HOURS = 48;            // same rule as move_signal/results_calendar.py
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const HOLIDAYS_PATH = path.join(ROOT, 'move_signal', 'nse_holidays.json');
 
 let shared;
 /** The app's Turso client, loaded on first use: tests pass their own client and never need Turso settings. */
@@ -110,4 +121,82 @@ export async function getScoredFilings({ prompt, client } = {}) {
     checks: parseList(r.checks),
   }));
   return { available: true, prompts, prompt: chosen, filings };
+}
+
+// ── Results calendar (M2) ────────────────────────────────────────────────────
+
+/** NSE equity-market holidays from move_signal/nse_holidays.json (written from NSE's own list). */
+export function loadHolidays(file = HOLIDAYS_PATH) {
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return { dates: new Set((data.holidays ?? []).map((h) => h.date)), years: new Set((data.years ?? []).map(Number)) };
+}
+
+function addDays(day, n) {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function isSession(day, hol) {
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return weekday !== 0 && weekday !== 6 && !hol.dates.has(day);
+}
+
+/** The first n trading days on or after `start` (YYYY-MM-DD). */
+export function nextSessions(start, n, hol) {
+  const out = [];
+  for (let d = start; out.length < n; d = addDays(d, 1)) if (isSession(d, hol)) out.push(d);
+  return out;
+}
+
+/** 'YYYY-MM-DDTHH:MM:SS+05:30', the IST format the Python side stores. */
+function istStamp(date) {
+  const s = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).format(date);
+  return `${s.replace(' ', 'T')}+05:30`;
+}
+
+/**
+ * Results meetings for holdings, watchlist and the NIFTY 500 from today to the
+ * third trading day ahead. Weekend meetings in that span count: their results
+ * trade in the next session. A meeting no fetch has listed for 48 hours has
+ * moved or been dropped, so it is left out. `client`, `now` and `holidays` are for tests.
+ */
+export async function getUpcomingResults({ client, now = new Date(), holidays } = {}) {
+  const db = client ?? (await appDb());
+  const hol = holidays ?? loadHolidays();
+  const today = istStamp(now).slice(0, 10);
+  const sessions = nextSessions(today, SOON_SESSIONS, hol);
+  const years = [...new Set(sessions.map((d) => Number(d.slice(0, 4))))];
+  const base = { sessions, holidaysUnknownFor: years.filter((y) => !hol.years.has(y)) };
+  const tables = await tableNames(db);
+  if (!tables.has(TABLES.calendar) || !tables.has(TABLES.fetches)) {
+    return { ...base, available: false, lastFetch: null, stale: true, meetings: [] };
+  }
+  // the last live fetch from NSE, whether or not it found anything new
+  const lastFetch = (
+    await db.execute(`SELECT MAX(fetched_at) AS t FROM ${TABLES.fetches} WHERE source = 'event_calendar'`)
+  ).rows[0]?.t ?? null;
+  const cutoff = istStamp(new Date(now.getTime() - STALE_AFTER_HOURS * 3600 * 1000));
+  const rows = (
+    await db.execute({
+      sql: `SELECT symbol, company, event_date, purpose, description, scope FROM ${TABLES.calendar}
+            WHERE event_date >= ? AND event_date <= ? AND last_seen_at >= ?
+            ORDER BY event_date, symbol`,
+      args: [today, sessions[sessions.length - 1], cutoff],
+    })
+  ).rows;
+  const meetings = rows
+    .map((r) => ({
+      symbol: r.symbol,
+      company: r.company ?? null,
+      eventDate: r.event_date,
+      purpose: r.purpose,
+      description: r.description ?? null,
+      scope: parseList(r.scope),
+    }))
+    .filter((m) => m.scope.length);
+  return { ...base, available: lastFetch !== null, lastFetch, stale: lastFetch === null || lastFetch < cutoff, meetings };
 }

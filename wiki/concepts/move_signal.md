@@ -15,7 +15,7 @@ It is an **attention list**: each morning it lists the stocks most likely to mak
 |---|---|---|
 | M0 | Get CATALAN scoring running again | Cause found: the `GEMINI_API_KEY` repo secret was never added. The owner added it on 12-14 and the first run is scoring. The backlog of about 13,300 calls is draining on the free tier, newest first. |
 | M1 | Size score for each filing | First live run done 12-14 (200 filings, $0.13). Orders, M&A and exits mostly high; procedural rows 90% low, right at the bar. Prompt v2 proposed (below), then the owner's hand check. |
-| M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Not started |
+| M2 | Results calendar (`events_calendar`), "results in the next 3 sessions" | Built 12-14 (below). Pass test part 1 passed: the calendar listed 487 of last season's 488 NIFTY 500 results (99.8%). Part 2, the notice period, is measured live in the January–February 2027 season and needs the daily fetch scheduled. |
 | M3 | Market flags: relative volume by time of day, OI buildup, delivery spike, bulk/block deals, opening gap | Not started |
 | M4 | Intraday collector on the Mac (08:30–15:40 IST, every 10–15 min) | Not started |
 | M5 | Morning list (08:45 IST), alerts, `GET /api/move-signal/today`, dashboard card, email | Early slice built 12-14: a read-only page of scored filings (below). Not yet the morning list. |
@@ -77,6 +77,48 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
 - The owner hand-checks 50 rows (`--review 50`).
 - The run prints its cost per 100 filings.
 
+## M2 — results calendar (2026-12-14)
+
+- **Why:** results days are the most dependable big-move days, so the list should know them in advance.
+- **Source:** NSE's event calendar (`/api/event-calendar?index=equities`), which lists board meetings with a purpose and a description.
+  - `move_signal/results_calendar.py` keeps the meetings whose purpose or description mentions financial results: one row per stock and day, in `move_signal_events_calendar`.
+  - Each row carries its scope (holding, watchlist, nifty500; empty if outside), from `materiality.scope()`.
+  - Each row also keeps when it was **first seen** (`fetched_at`, never updated) and **last seen** (`last_seen_at`). NSE's calendar has no announcement date, so the notice period can only be measured from our own daily snapshots.
+- **"Soon"** is from today to the third trading day ahead.
+  - Trading days skip weekends and NSE's equity holidays, kept in `move_signal/nse_holidays.json` (`sessions.py`).
+  - On 2026-12-14 NSE had published only 2026, so 2027 counts weekdays only until its list is added. The page and `--soon` say so.
+  - A weekend meeting inside the span counts: its results trade in the next session.
+  - A meeting no fetch has listed for 48 hours is left out, since it has moved or been dropped.
+  - "Last fetched" comes from the fetch log (`move_signal_fetches`), one row per live fetch, so it moves even when a fetch finds nothing new to save. A saved response loaded with `--from-file` doesn't count as a fetch.
+- **Ground truth** is Turso's `earnings_events` (NSE results broadcasts).
+  - It was six months behind (last broadcast 2026-06-07).
+  - `--refresh-results` updates it with `quant_engine/data/backfill_earnings.py`'s fetchers: two requests a month, 3 seconds apart, starting a week before the latest broadcast.
+  - The dry run saves what it fetched, and the live run adds those rows without asking NSE again (INSERT OR IGNORE on the table's own unique key).
+- **Pass test**, agreed with the owner on 2026-12-14 to replace the plan's single test. That test needed the calendar as it stood before each meeting, which NSE doesn't keep.
+  1. **Coverage, now:** for at least 90% of last season's NIFTY 500 results (a stock's first broadcast for a quarter end), the calendar lists a results meeting on the broadcast day or up to 2 days before. Two days allows for overnight broadcasts and two-day meetings.
+     - **Result: Q2 FY27 (quarter end 2026-09-30, broadcast 1 Oct to 30 Nov): 487 of 488 = 99.8%, pass.**
+     - The one miss, MMTC: the calendar has 10 Nov and the results came on the 13th, so the meeting most likely moved.
+     - Without the quarter-end filter it is 487 of 489. The extra miss is Star Health's 20 Oct filing for the June quarter, a late refiling rather than a results day.
+     - **Caveat:** this reads the calendar as it stands now, so a meeting that moved shows its final date. Part 2 measures what was known in advance.
+  2. **Notice, live:** in the January–February 2027 season, at least 90% of NIFTY 500 results must have their meeting first seen at least 2 days before the broadcast. This needs the daily fetch running from now on. Check with `--check-lead --from 2027-01-01 --to 2027-02-28`.
+- **NSE politeness:**
+  - one event-calendar request per run, through CATALAN's NSE session;
+  - a 403 or 429 stops the run with no retry;
+  - the holiday endpoint (`/api/holiday-master?type=trading`) was used once, on 2026-12-14, with the owner's approval. Add 2027 with `python3 -m move_signal.sessions --refresh --live` once NSE publishes it, asking the owner first.
+- **Commands** (all dry runs unless `--live`):
+  - `python3 -m move_signal.results_calendar [--live]`: today to 60 days ahead (the daily job);
+  - `--soon`: results in the next 3 trading days;
+  - `--refresh-results [--from-file F] [--live]`: update `earnings_events`;
+  - `--check-coverage` / `--check-lead --from D --to D [--period-end D]`: the pass test;
+  - `--from-file F`: load a saved event-calendar response instead of asking NSE.
+- **Tests:** `move_signal/tests/test_results_calendar.py` (13, offline) covers:
+  - parsing, dedupe and scope;
+  - that a dry run writes nothing, and that the first sighting survives later fetches;
+  - the fetch log: a fetch that saves nothing still counts, and a loaded file doesn't;
+  - the soon window: weekend and holiday handling, stale and out-of-scope rows;
+  - both checks;
+  - the refresh dry run, and reuse of what the dry run saved.
+
 ## Page: scored filings (early M5 slice, 2026-12-14)
 
 - **Where:** `http://localhost:3000/move-signal.html`, linked as "Move Signal" from the dashboard and fund navigation. Start the app with `npm run dev:all`.
@@ -86,11 +128,17 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - the headline, linked to NSE's PDF, with the model's reason;
   - the evidence quote and plain-word flags ("Headline only — open the filing", "Quote lightly edited", "Quote not found in filing").
 - **Controls:** a prompt-version selector (defaults to the most recently used), rating chips with counts, day, "my holdings & watchlist", sort, and search.
+- **Results strip (M2):** "Results in the next 3 trading days", above the filters, from `GET /api/move-signal/results-soon` (`getUpcomingResults`).
+  - One line per day with its count. Holdings and watchlist come first, highlighted, and more than 12 NIFTY 500 names on one day fold into a list you open.
+  - Filing rows for a stock with results due get a "results 15 Jan" tag.
+  - It warns when the calendar hasn't been fetched for two days, and when a year's NSE holidays aren't loaded.
+  - The Node side reads `move_signal/nse_holidays.json` for trading days and never reads CATALAN's files.
 - **How it reads data:** `GET /api/move-signal/filings?prompt=<hash>` (`src/services/moveSignalService.js`) reads only the `move_signal_materiality` and `move_signal_prompts` tables, through the app's Turso client (`db` from `src/database/db.js`, loaded on first use so tests can pass a local client instead).
   - The scorer copies company, headline and `attachment_url` into its own rows, so the Node side never reads CATALAN's store, honouring the CATALAN boundary.
   - Links are shown only for https URLs on NSE hosts. NSE moved its archive from `nsearchives.nseindia.com` to `nsearchives.nseindia.in` in late 2026, and both are allowed.
   - All filing and model text is inserted as text, never as HTML.
 - **Tests:** `tests/moveSignalService.test.mjs` covers missing tables, the version list and default, ordering and parsing, unsafe links, and a store without version labels.
+  - For M2 it also covers trading days, the holiday file, a missing calendar, the fetch log, and the soon window: weekend meetings kept; stale, out-of-scope and past rows dropped; years with unknown holidays flagged.
 
 ## Storage: Turso since 2026-12-14
 
@@ -98,7 +146,8 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - `move_signal_materiality`: the M1 results;
   - `move_signal_prompts`: the prompt version labels;
   - `move_signal_runs`: one row per run, which the daily call cap counts;
-  - `move_signal_events_calendar`: M2's results meetings.
+  - `move_signal_events_calendar`: M2's results meetings. Its `scope` column came after the table, so `ensure_schema` adds missing columns (`ADDED_COLUMNS`) on connect;
+  - `move_signal_fetches`: one row per calendar fetch (M2), the source of "last fetched".
 - **How it's built:** `store.py` takes any DB-API connection.
   - It uses quant_engine's Turso client when running, and `store.local()` (SQLite in memory) in tests, so the tests stay offline.
   - Rows come back as dicts from both.
@@ -106,7 +155,8 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
 - **Writes:**
   - one row per filing as it's scored (each follows a model call, so a lost row would cost the call again);
   - `executemany` batches for `--recheck`;
-  - batched multi-row inserts (`insert_many`) for bulk copies.
+  - batched multi-row inserts (`insert_many`) for bulk copies;
+  - M2: one upsert per calendar fetch (`ON CONFLICT (symbol, event_date) DO UPDATE`, which keeps `fetched_at`). `--refresh-results` adds rows to the shared `earnings_events` table.
 - **Copy:** `python3 -m move_signal.store --migrate-from move_signal/move_signal.db --live` (INSERT OR IGNORE; it checks every old key arrived).
   - On 2026-12-14 it copied 300 results, 2 prompt labels and 2 runs.
   - Every column matched, except `cost_usd` in 22 rows, which differs in the 16th significant digit because Turso's float encoding rounds the last digit differently.
@@ -166,7 +216,24 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - Its validation runs on 200 filings from 12-04 to 12-07, newest first: 100 on 12-14 within the daily cap, and 100 after midnight IST.
   - `store.py` gained the `company`, `headline` and `attachment_url` columns, added to older files on connect, and a `prompts` table of version labels.
   - `--recheck` filled in those details for the 200 v1 rows.
+- **2026-12-14, M2 built.** The owner approved four things: building M2, one fetch of NSE's holiday list, the two-part pass test, and moving the store to Turso.
+  - Built: `results_calendar.py`; `sessions.py` with `nse_holidays.json`; the `scope` column and the fetch log; `GET /api/move-signal/results-soon`; and the page strip. Tests: 13 Python and 5 Node.
+  - NSE requests that day (IST):
+    - the event-calendar probe at 10:21;
+    - the holiday list at 11:01;
+    - event-calendar fetches at 11:10 and 11:19;
+    - 16 results requests around 11:12, 3 seconds apart, as `backfill_earnings.py` paces them.
+    - From 11:01 on they came closer together than the plan's 10 minutes between polls. NSE answered every one normally. The daily job makes one request a day.
+  - Loaded the October–December 2026 calendar from the response saved that morning, with no second request. It had 2,750 board meetings, 2,486 of them for results, and 498 of those in scope.
+  - The first daily fetch (12-14 to 2027-02-12) found 17 board meetings. 3 are for results, all NIFTY 500: INDIACEM on 16 Jan, ULTRACEMCO on 18 Jan, COFORGE on 22 Jan.
+  - `--refresh-results` fetched 8,587 broadcasts (31 May to 14 Dec, 16 requests) and added 8,517 rows to `earnings_events` (106,982 → 115,499).
+  - Pass test part 1: 487 of 488 = 99.8%, pass (details in the M2 section).
 - **Open:**
   1. Finish the v2 validation (the second 100), report it, then the owner hand-checks 50 v2 rows.
   2. PDF text for the four holdings outside the NIFTY 500. CATALAN's `pdf_text.fetch`/`extract` can be reused in M4.
-  3. M2–M6.
+  3. M2:
+     - schedule the daily calendar fetch, a GitHub Action or the Mac, as the owner chooses;
+     - add NSE's 2027 holidays when they're published;
+     - run pass test part 2 after the January–February season;
+     - check M1 on results filings then.
+  4. M3–M6.

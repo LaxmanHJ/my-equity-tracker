@@ -99,6 +99,21 @@
     .ms-empty { padding: 2.5rem 1rem; text-align: center; color: var(--text-muted); }
     .ms-empty code { color: var(--text-secondary); }
     .ms-note { color: var(--text-muted); font-size: 0.78rem; margin-top: 1rem; line-height: 1.5; }
+
+    .ms-soon { flex-direction: column; align-items: stretch; gap: 0.5rem; }
+    .soon-head { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
+    .soon-head h3 { margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary); }
+    .soon-head .days { color: var(--text-muted); font-size: 0.8rem; }
+    .soon-day { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; font-size: 0.85rem; }
+    .soon-day .d { color: var(--text-secondary); min-width: 8.5rem; white-space: nowrap; }
+    .soon-sym { display: inline-block; margin: 0 0.25rem 0.25rem 0; padding: 1px 8px; border-radius: 10px; font-size: 0.75rem; background: rgba(148,163,184,0.12); color: var(--text-secondary); white-space: nowrap; }
+    .soon-sym.mine { background: rgba(99,102,241,0.22); color: #c7d2fe; font-weight: 600; }
+    .soon-day details summary { cursor: pointer; color: var(--text-muted); font-size: 0.78rem; }
+    .soon-day details[open] summary { margin-bottom: 0.3rem; }
+    .soon-warn { color: #eab308; font-size: 0.8rem; }
+    .soon-quiet { color: var(--text-muted); font-size: 0.8rem; }
+    .soon-quiet code { color: var(--text-secondary); }
+    .tag.results { background: rgba(234,179,8,0.15); color: #eab308; }
   </style>
 </head>
 <body style="padding-top: 2rem;">
@@ -113,6 +128,15 @@
       </div>
       <a href="/" class="btn btn-secondary" style="text-decoration: none; white-space: nowrap;">&larr; Back to Dashboard</a>
     </div>
+
+    <section class="ms-bar glass ms-soon" aria-labelledby="soonTitle">
+      <div class="soon-head">
+        <h3 id="soonTitle">Results in the next 3 trading days</h3>
+        <span class="days" id="soonDays"></span>
+        <div class="kv" style="margin-left: auto;">Calendar fetched: <strong id="kvCalendar">—</strong></div>
+      </div>
+      <div id="soonBody"><span class="soon-quiet">Loading…</span></div>
+    </section>
 
     <div class="ms-bar glass">
       <div class="kv">Prompt <select id="promptSelect" aria-label="Prompt version"></select></div>
@@ -155,8 +179,10 @@
     <p class="ms-note">
       Ratings come from <span id="noteModel">gemini-3.5-flash-lite</span>, which reads each filing's headline and first three pages.
       Rows marked "headline only" had no readable PDF, so open the filing before trusting the rating.
-      Holdings and watchlist are as they were when the filing was scored. This page only reads the local results file;
-      reload to see new scores.
+      Holdings and watchlist are as they were when the filing was scored.
+      Results dates come from NSE's event calendar (board meetings called to approve financial results); a meeting
+      no daily fetch has listed for two days is left out, since it has moved or been dropped.
+      This page only reads the move-signal tables in Turso; reload to see new scores.
     </p>
   </main>
   <script src="js/moveSignal.js"></script>
