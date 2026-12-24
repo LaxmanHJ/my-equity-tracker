@@ -39,6 +39,8 @@ python -m pytest move_signal/tests/ -q            # move-signal tests
 python -m pytest quant_engine/tests/test_membership.py  # Single Python test file
 ```
 
+Before calling a change done, run `/verify` (`.claude/skills/verify/`). It runs these suites, loads the Move Signal page, checks the CATALAN archive for missing days, and checks that the change reaches the branch that runs it.
+
 ### Health checks
 ```bash
 curl http://localhost:3000/health
