@@ -144,6 +144,11 @@ Implemented in `catalan/`:
 - `data/collect_daily.py` — the forward log (Phase 1a). NSE corporate
   announcements, raw and unfiltered; filters are query-time so the corpus stays
   auditable.
+- `pipeline.py` — the daily run. Since 2026-12-25 it also collects one counted
+  day per run that a late or failed run skipped; `data/archive.py::missing_days`
+  defines "missing". As written, the pre-registration counts such filings: its
+  "Eligible announcement" has no collection-date condition. If the owner wants
+  them left out, that has to be decided before C0, which is evaluated once.
 - `data/panel.py::classify_session` — the 09:00 / 15:30 IST boundary logic,
   tested at the exact edges.
 - `data/universe.py` — PIT NIFTY500 via the main repo's `MembershipRegistry`.

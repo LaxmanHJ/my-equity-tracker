@@ -110,7 +110,7 @@ python3 -m uvicorn catalan.main:app --host 0.0.0.0 --port 5100 --reload
 
 # THE DAILY PIPELINE — what the GitHub Action runs.
 # rebuild → collect → PDF text → score both arms (whole cross-section) → archive → buy list
-python3 -m catalan.pipeline                        # yesterday
+python3 -m catalan.pipeline                        # yesterday, plus a missed day
 python3 -m catalan.pipeline --date 2026-08-07
 python3 -m catalan.pipeline --skip-score           # no Anthropic calls
 
@@ -129,6 +129,7 @@ python3 -m catalan.scoring.scorer --headline "..." --company "..." [--symbol REL
 
 # Archive
 python3 -m catalan.data.archive --rebuild          # restore db from git
+python3 -m catalan.data.archive --missing          # counted days with no file (exit 1 if any)
 zcat catalan/data/forward_log/announcements/2026-08-07.ndjson.gz | head
 
 # Data audit (read-only; never reads returns)

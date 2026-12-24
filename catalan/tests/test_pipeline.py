@@ -1,9 +1,14 @@
 """The daily pipeline must never lose a day's headlines to a later stage."""
 from __future__ import annotations
 
-from datetime import date
+import gzip
+import sys
+from datetime import date, timedelta
+
+import pytest
 
 from catalan import buy_list, pipeline
+from catalan.config import STUDY_CLOCK_START
 from catalan.data import archive, collect_daily, pdf_text
 from catalan.data.store import store
 
@@ -87,3 +92,88 @@ def test_a_drift_after_matching_rows_is_still_an_ok_day():
     recs = pipeline._model_checks({"score_pdf": {"error": "ModelDrift: served x", "scored": 20},
                                    "score": {"error": "ModelDrift: served x", "scored": 0}}, "m", "t")
     assert [r["status"] for r in recs] == ["ok", "drift"]
+
+
+# ── Days lost to a late or failed run ─────────────────────────────────────────
+
+@pytest.fixture
+def daily(tmp_path, monkeypatch):
+    """An archive that is complete up to 2026-12-13, and a stand-in for NSE.
+
+    Returns the list of days asked for, and the set of days NSE refuses.
+    """
+    for name in ("ANNOUNCEMENTS_DIR", "SCORES_DIR", "PDF_TEXT_DIR", "MODEL_CHECK_DIR"):
+        monkeypatch.setattr(archive, name, tmp_path / name.lower())
+    monkeypatch.setattr(buy_list, "BUY_LIST_DIR", tmp_path / "buy_list")
+    monkeypatch.setattr(pipeline, "store", lambda: store(tmp_path / "p.db"))
+    monkeypatch.setattr(pdf_text, "extract_pending", lambda **kwargs: {})
+
+    archive.ANNOUNCEMENTS_DIR.mkdir()
+    day = date.fromisoformat(STUDY_CLOCK_START)
+    while day <= date(2026, 12, 13):
+        gzip.open(archive.ANNOUNCEMENTS_DIR / f"{day}.ndjson.gz", "wt").close()
+        day += timedelta(days=1)
+
+    asked, refused = [], set()
+
+    def fake_collect(frm, to, conn=None):
+        asked.append(frm)
+        if frm in refused:
+            raise RuntimeError("NSE refused")
+        conn.execute(
+            "INSERT INTO announcements (symbol, company, announced_at, headline, category, seq_id, "
+            "source, ingested_at) VALUES ('TCS', 'TCS', ?, 'News', 'Press Release', ?, 'nse', 'x')",
+            (f"{frm}T18:00:00", f"s{frm}"))
+        conn.commit()
+        return {"fetched": 1, "inserted": 1}
+
+    monkeypatch.setattr(collect_daily, "collect", fake_collect)
+    return asked, refused
+
+
+def test_a_run_that_starts_after_midnight_does_not_lose_a_day(daily, monkeypatch):
+    """The run due on 2026-12-15 started at 01:46 IST on the 16th. "Yesterday"
+    was then the 15th, and the 14th was never collected."""
+    asked, _ = daily
+    monkeypatch.setattr(pipeline, "today_ist", lambda: "2026-12-16")
+    monkeypatch.setattr(sys, "argv", ["pipeline", "--skip-score"])
+    pipeline.main()
+    assert asked == [date(2026, 12, 15), date(2026, 12, 14)], "the new day first, then the lost one"
+    assert archive.missing_days(until=date(2026, 12, 15)) == []
+
+
+def test_a_day_nse_refused_is_collected_by_the_next_run(daily):
+    """2026-12-03: NSE answered 403 to that day's only run and nothing tried again."""
+    _, refused = daily
+    refused.add(date(2026, 12, 14))
+    with pytest.raises(RuntimeError):
+        pipeline.run(date(2026, 12, 14), skip_score=True, recover=True)
+    refused.clear()
+    pipeline.run(date(2026, 12, 15), skip_score=True, recover=True)
+    assert archive.missing_days(until=date(2026, 12, 15)) == []
+
+
+def test_a_manual_date_collects_only_that_day(daily, monkeypatch):
+    asked, _ = daily
+    monkeypatch.setattr(sys, "argv", ["pipeline", "--date", "2026-12-15", "--skip-score"])
+    pipeline.main()
+    assert asked == [date(2026, 12, 15)]
+
+
+def test_a_failed_recovery_is_reported_and_costs_nothing_else(daily):
+    _, refused = daily
+    refused.add(date(2026, 12, 15))
+    out = pipeline.run(date(2026, 12, 16), skip_score=True, recover=True)
+    assert out["archive"]["announcements"] == 1, "the new day is safe"
+    assert list(out["recover"]["recovered"]) == ["2026-12-14"], "one bad day does not block the next"
+    # The workflow turns any stage with an "error" key into a red run, after the commit.
+    assert "2026-12-15" in out["recover"]["error"]
+
+
+def test_a_long_outage_is_recovered_over_several_runs(daily):
+    """One missed day per run, newest first, on top of each run's own day."""
+    recovered = [d for day in (17, 18, 19)
+                 for d in pipeline.run(date(2026, 12, day), skip_score=True,
+                                       recover=True)["recover"]["recovered"]]
+    assert recovered == ["2026-12-16", "2026-12-15", "2026-12-14"]
+    assert archive.missing_days(until=date(2026, 12, 19)) == []
