@@ -91,6 +91,17 @@ def entries(day: str, conn: sqlite3.Connection, model_id: str = None) -> List[Di
     return out
 
 
+def _collected_late(conn: sqlite3.Connection, day: str) -> Optional[date]:
+    """The date a day's filings arrived, if later than the next day; else None."""
+    first = conn.execute("SELECT MIN(ingested_at) FROM announcements "
+                         "WHERE substr(announced_at, 1, 10) = ?", (day,)).fetchone()[0]
+    try:
+        arrived = date.fromisoformat((first or "")[:10])
+    except ValueError:
+        return None
+    return arrived if (arrived - date.fromisoformat(day)).days > 1 else None
+
+
 def _table(items: List[Dict]) -> str:
     if not items:
         return "_None._\n"
@@ -121,13 +132,16 @@ def render(day: str, conn: sqlite3.Connection, model_id: str = None) -> str:
         if (r["announced_at"] or "")[:10] == day)
     roster += (f" {unscored} filing-arm verdicts were still missing when this list was "
                f"written (scoring kept failing); those filings are not listed." if unscored else "")
+    late = _collected_late(conn, day)
+    made = (f"This is the model's YES list, from filings collected late, on {late}. "
+            if late else "This is the model's YES list, recorded before the outcome. ")
     return "\n".join([
         f"# CATALAN buy list — announcements of {day}",
         "",
         f"Generated {now_ist()} IST · {STUDY_VERSION} · {model_id} · "
         f"temperature {temperature_for(model_id)} (configured)",
         "",
-        "**Not advice.** This is the model's YES list, recorded before the outcome. "
+        "**Not advice.** " + made +
         "The study has not shown an edge yet; nothing here should be traded with "
         "real money before the C2 verdict.",
         "",
@@ -153,6 +167,9 @@ def ready_days(conn: sqlite3.Connection, model_id: str = None,
     A day with any pending headline-arm or PDF-arm row is not ready: writing it
     would freeze a partial list as evidence (verifier S1). Nor is a day with
     unextracted attachments, until PDF_WAIT_DAYS have passed.
+
+    The waits run from the day the filings arrived. Counted from the filing day,
+    a day recovered a week late would be written at once, with nothing scored.
     """
     from catalan.data import pdf_text
     from catalan.scoring.scorer import ARM_PDF, pending
@@ -176,7 +193,9 @@ def ready_days(conn: sqlite3.Connection, model_id: str = None,
         "WHERE substr(announced_at, 1, 10) BETWEEN ? AND ? ORDER BY 1", (since, until))]
     ready = []
     for d in present:
-        age = (date.fromisoformat(until) - date.fromisoformat(d)).days
+        late = _collected_late(conn, d)
+        since_day = late - timedelta(days=1) if late else date.fromisoformat(d)
+        age = (date.fromisoformat(until) - since_day).days
         if d in blocked and age < SCORE_WAIT_DAYS:
             continue
         if d in waiting and age < PDF_WAIT_DAYS:
