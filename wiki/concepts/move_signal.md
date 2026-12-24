@@ -147,7 +147,7 @@ python3 -m move_signal.materiality --recheck                        # re-run quo
   - The scorer copies company, headline and `attachment_url` into its own rows, so the Node side never reads CATALAN's store, honouring the CATALAN boundary.
   - Links are shown only for https URLs on NSE hosts. NSE moved its archive from `nsearchives.nseindia.com` to `nsearchives.nseindia.in` in late 2026, and both are allowed.
   - All filing and model text is inserted as text, never as HTML.
-- **Tests:** `tests/moveSignalService.test.mjs` covers missing tables, the version list and default, ordering and parsing, unsafe links, and a store without version labels.
+- **Tests:** `tests/moveSignalService.test.mjs` covers missing tables, the version list and default, ordering and parsing, unsafe links, and a store without version labels. `.claude/skills/verify/scripts/move_signal_page.py` (since 2026-12-25) loads the page itself in headless Chrome, against a throwaway database.
   - For M2 it also covers trading days, the holiday file, a missing calendar, the fetch log, and the soon window: weekend meetings kept; stale, out-of-scope and past rows dropped; years with unknown holidays flagged.
 
 ## Storage: Turso since 2026-12-14
