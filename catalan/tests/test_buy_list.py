@@ -122,3 +122,22 @@ def test_a_day_blocked_by_failing_scoring_is_written_after_the_wait(db):
     assert "2026-10-21" in buy_list.ready_days(db, MODEL, since="2026-10-19", until="2026-10-28",
                                                today="2026-10-29")
     assert "still missing" in buy_list.render("2026-10-21", db, MODEL)
+
+
+def test_a_recovered_day_waits_for_its_scores_and_says_it_is_late(db):
+    """Counted from the filing day, its wait would already be over: the list would
+    be written on the first run, with nothing scored, and never rewritten."""
+    _day(db, 54, "2026-12-01")
+    _day(db, 55, "2026-12-02")
+    db.execute("UPDATE announcements SET ingested_at = '2026-12-26T13:00:00' WHERE id = 54")
+    db.execute("UPDATE announcements SET ingested_at = '2026-12-03T04:11:00' WHERE id = 55")
+    db.commit()
+
+    def ready(until, today):
+        return buy_list.ready_days(db, MODEL, since="2026-12-01", until=until, today=today)
+
+    assert ready("2026-12-25", "2026-12-26") == ["2026-12-02"], "only the day collected on time"
+    assert ready("2027-01-01", "2027-01-02") == ["2026-12-01", "2026-12-02"]
+    late, on_time = (buy_list.render(d, db, MODEL) for d in ("2026-12-01", "2026-12-02"))
+    assert "collected late, on 2026-12-26" in late and "before the outcome" not in late
+    assert "recorded before the outcome" in on_time and "late" not in on_time

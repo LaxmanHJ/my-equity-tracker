@@ -35,6 +35,10 @@ Read one directly:
 Rebuild the store from the archive at any time:
 
     python3 -m catalan.data.archive --rebuild
+
+List counted days that have no file (exit code 1 if there are any):
+
+    python3 -m catalan.data.archive --missing
 """
 from __future__ import annotations
 
@@ -43,11 +47,12 @@ import gzip
 import json
 import logging
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-from catalan.config import CATALAN_ROOT
+from catalan.clock import today_ist
+from catalan.config import CATALAN_ROOT, STUDY_CLOCK_START
 from catalan.data.store import store
 
 logger = logging.getLogger(__name__)
@@ -68,6 +73,23 @@ SCORE_COLS = ("announcement_id", "model_id", "prompt_hash", "effort", "score",
               "rationale", "run_id", "scored_at", "temperature")
 PDF_TEXT_COLS = ("status", "total_pages", "page_kinds", "text", "truncated",
                  "sha256", "extractor", "extracted_at")
+
+
+# Days given up on. Adding a date here, in a commit, is how to accept a loss NSE
+# can no longer repair: the pipeline stops retrying it and stops going red.
+DECLARED_LOST: frozenset = frozenset()
+
+
+def missing_days(until: date, since: str = STUDY_CLOCK_START) -> List[date]:
+    """Days in [since, until] with no announcements file, newest first.
+
+    NSE publishes filings every calendar day, so a day without a file was never
+    collected. The pilot is not checked, because it never counts toward a gate.
+    """
+    settled = {p.name[:10] for p in ANNOUNCEMENTS_DIR.glob("*.ndjson.gz")} | DECLARED_LOST
+    span = (until - date.fromisoformat(since)).days
+    days = [until - timedelta(days=n) for n in range(span + 1)]
+    return [d for d in days if d.isoformat() not in settled]
 
 
 def read_ndjson(path: Path) -> List[Dict]:
@@ -310,16 +332,23 @@ def main() -> None:
                     help="rebuild catalan.db from the committed NDJSON archive")
     ap.add_argument("--export", metavar="YYYY-MM-DD",
                     help="export one day's announcements and scores to the archive")
+    ap.add_argument("--missing", action="store_true",
+                    help="list counted days with no file; exit code 1 if there are any")
     args = ap.parse_args()
 
-    if args.rebuild:
+    if args.missing:
+        # The day before yesterday: yesterday's run may not have happened yet.
+        gaps = missing_days(date.fromisoformat(today_ist()) - timedelta(days=2))
+        print("\n".join(d.isoformat() for d in gaps) or "no missing days")
+        raise SystemExit(1 if gaps else 0)
+    elif args.rebuild:
         print(json.dumps(rebuild(), indent=2))
     elif args.export:
         print(json.dumps({"announcements": export_announcements(args.export),
                           "scores": export_scores(args.export),
                           "pdf_text": export_pdf_texts(args.export)}, indent=2))
     else:
-        ap.error("one of --rebuild or --export is required")
+        ap.error("one of --rebuild, --export or --missing is required")
 
 
 if __name__ == "__main__":

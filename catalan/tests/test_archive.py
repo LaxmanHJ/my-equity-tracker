@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import gzip
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 
@@ -226,3 +226,34 @@ def test_score_temperature_survives_the_round_trip(env):
     got = dict(fresh.execute("SELECT run_id, temperature FROM scores").fetchall())
     assert got == {"run-1": None, "run-2": 0.0}, "old rows stay NULL; new rows keep 0.0"
     fresh.close()
+
+
+def _touch(*days):
+    archive.ANNOUNCEMENTS_DIR.mkdir(exist_ok=True)
+    for d in days:
+        gzip.open(archive.ANNOUNCEMENTS_DIR / f"{d}.ndjson.gz", "wt").close()
+
+
+def test_missing_days_are_listed_newest_first(env):
+    _touch("2026-10-26", "2026-10-28", "2026-10-30")
+    assert archive.missing_days(date(2026, 10, 31)) == [
+        date(2026, 10, 31), date(2026, 10, 29), date(2026, 10, 27)]
+
+
+def test_the_pilot_and_declared_losses_do_not_count_as_missing(env, monkeypatch):
+    """The empty archive would report every day; only counted days are reported."""
+    monkeypatch.setattr(archive, "DECLARED_LOST", frozenset({"2026-10-27"}))
+    assert archive.missing_days(date(2026, 10, 28)) == [date(2026, 10, 28), date(2026, 10, 26)]
+
+
+def test_the_missing_command_fails_while_a_day_is_missing(env, monkeypatch, capsys):
+    monkeypatch.setattr(archive, "today_ist", lambda: "2026-10-30")
+    monkeypatch.setattr("sys.argv", ["archive", "--missing"])
+    _touch("2026-10-26", "2026-10-28")                  # the 29th is not due until today's run
+    with pytest.raises(SystemExit) as stop:
+        archive.main()
+    assert stop.value.code == 1 and capsys.readouterr().out.split() == ["2026-10-27"]
+    _touch("2026-10-27")
+    with pytest.raises(SystemExit) as stop:
+        archive.main()
+    assert stop.value.code == 0

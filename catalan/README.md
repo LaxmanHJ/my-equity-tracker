@@ -103,15 +103,29 @@ python3 -m catalan.pipeline --date 2026-08-07
 
 ## Automation
 
-`.github/workflows/catalan-forward-log.yml` runs the pipeline at **03:45 UTC
-(09:15 IST), Tue–Sat**, collecting the previous calendar day and committing the
+`.github/workflows/catalan-forward-log.yml` runs the pipeline at **01:07 UTC
+(06:37 IST), every day**, collecting the previous calendar day and committing the
 archive back to `r2-nifty500-gate`.
 
 The schedule is set by the data, not convenience: NSE announcements keep landing
 until ~23:59 IST (the latest row on 2026-08-07 was 23:57), so any earlier run
 would truncate the day.
 
-Requires repository secret `ANTHROPIC_API_KEY`. Without it the run still
+**A missed day is collected by the next run.** GitHub often starts the job hours
+late. Once that passes midnight IST, "yesterday" has moved on and a day is
+skipped: 2026-12-01 and 2026-12-14 were lost that way. 2026-12-03 was lost
+because NSE refused that day's only run. Each scheduled run therefore also
+collects one counted day that has no archive file, newest first. If NSE will not
+serve a missing day, the run turns red.
+
+The filings come back, but the proof that they were recorded before the return
+does not. `ingested_at` shows which rows arrived late.
+
+```bash
+python3 -m catalan.data.archive --missing   # counted days with no file (exit code 1 if any)
+```
+
+Requires repository secret `GEMINI_API_KEY`. Without it the run still
 collects and skips scoring — headlines are the irreplaceable part, and scores
 can always be backfilled from them.
 
